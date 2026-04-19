@@ -51,13 +51,19 @@ The model is designed for origination-time decisioning and produces calibrated p
 	  - `Reason`
 	- Explicitly drop post-origination and leakage-prone fields.
 
-6. **Enforce Leakage Removal Rules**
-	- Drop payment and performance outcomes (for example `total_pymnt`, `recoveries`).
-	- Drop collection/recovery/settlement/hardship patterns.
-	- Drop non-origination decision-derived fields (`funded_amnt`, `funded_amnt_inv`, `installment`).
-	- Drop raw issue date fields from modeling inputs after split.
+6. **Enforce Leakage Context and Red Flag Removals**
+	- **Target Leakage / Post-Origination**: Drop all fields indicating payment, missing payments, hardship plans, or debt settlement (e.g., `hardship_*`, `settlement_*`, `next_pymnt_d`, `total_pymnt`, `recoveries`). These are strictly post-origination events.
+	- **Constant Columns (Zero Variance)**: Drop variables like `policy_code` or `hardship_length` that offer no variance and cannot differentiate bad loans from good loans.
+	- **100% Missing Columns**: Drop metadata like `member_id` that provide zero information.
+	- **High Cardinality / Free Text**: Drop fields like `emp_title`, `title`, and `desc` which create massive sparse matrices or require advanced NLP beyondtabular analysis.
 
-7. **Time-Aware Split (Out-of-Time)**
+7. **Joint-Applicant Feature Engineering**
+	- Joint application fields (e.g., `sec_app_*`, `*_joint`) are mostly missing (~95%) because most loans are individual.
+	- Instead of dropping them, create an `is_joint_app` flag.
+	- Coalesce individual and joint values into single robust predictors: `total_effective_income` and `effective_dti`.
+	- Drop the raw joint fields afterward.
+
+8. **Time-Aware Split (Out-of-Time)**
 	- Sort by `issue_date_parsed`.
 	- Use first 80% as train, last 20% as test.
 	- Confirm both classes exist in both partitions.
