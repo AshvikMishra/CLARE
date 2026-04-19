@@ -10,6 +10,14 @@ $$
 
 The model is designed for origination-time decisioning and produces calibrated probabilities that can be passed into Stage 2.
 
+## Recent Governance & Audit Updates
+
+To pass regulatory and risk-business review, ensuring survival against real-world scrutiny, this model pipeline has successfully resolved several critical audit flags:
+- **Removed Feature Leakage**: Stripped target-leaking fields (`grade`, `int_rate`, post-origination fields) and safely parameterized models with robust deep credit proxies (`months_of_credit_history`, `multiple_recent_inquiries`).
+- **Dynamic Percentile Risk Banding**: Transitioned from naive hardcoded thresholds to dynamic percentile-based thresholds (20th, 60th, 90th) that continuously adapt to population shifts and offset survival bias.
+- **Industry Standard Discrimination Metrics**: Included KS Statistic operations and Decile Rank-Ordering reports to evaluate cumulative maximum separation ("Capture Rate / Lift") across risk tiers.
+- **Benchmark Evaluation Controls**: Properly compared raw and calibrated XGBoost against an explicit, stable Logistic Regression baseline.
+
 ## What Stage 1 Produces
 
 - A leakage-safe binary PD model.
@@ -103,9 +111,11 @@ The model is designed for origination-time decisioning and produces calibrated p
 13. **Evaluate on Out-of-Time Test Set**
 	 - Report:
 		- ROC AUC
+		- KS Statistic (Kolmogorov-Smirnov maximum separation)
 		- Brier score
 		- ECE (Expected Calibration Error, custom implementation)
-	 - Compare Raw vs Sigmoid vs Isotonic.
+	 - Run Decile Rank-Ordering (Lift) Analysis on Best Predicted Probabilities.
+	 - Compare Benchmark Logistic Regression against Raw, Sigmoid, and Isotonic methods.
 
 14. **Visual Diagnostics**
 	 - Calibration curve with low bin count (finance-friendly stability).
