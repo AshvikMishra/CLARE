@@ -18,6 +18,13 @@ To pass regulatory and risk-business review, ensuring survival against real-worl
 - **Industry Standard Discrimination Metrics**: Included KS Statistic operations and Decile Rank-Ordering reports to evaluate cumulative maximum separation ("Capture Rate / Lift") across risk tiers.
 - **Benchmark Evaluation Controls**: Properly compared raw and calibrated XGBoost against an explicit, stable Logistic Regression baseline.
 
+## SR 11-7 Compliance & Model Risk Management (MRM)
+This pipeline aligns with the Federal Reserve's SR 11-7 guidance on Model Risk Management by explicitly capturing and mitigating key model risks:
+1. **Conceptual Soundness via Explainability**: Implements **SHAP (Shapley Additive exPlanations)** to structurally map and validate global feature importance (e.g., proving `total_effective_income` and `term` intuitively drive risk), ensuring the "black box" operates on sound credit principles.
+2. **Rank-Ordering & Calibration Validation**: Differentiates between raw discrimination (ROC AUC, **WOE/IV**) and probability accuracy. SR 11-7 requires models to correctly reflect absolute outcomes; we use Platt Scaling (Sigmoid) and Isotonic Regression to strictly calibrate Probabilities of Default, measured by heavily penalized Expected Calibration Error (ECE) and Brier scores.
+3. **Out-of-Time Testing & Stability**: Models are completely decoupled from random shuffling. Performance is validated using strict future-vintage out-of-time testing.
+4. **Ongoing Monitoring Metrics (Drift)**: We proactively capture population and prediction stability using **Population Stability Index (PSI)** on output scores and **Characteristic Stability Index (CSI)** on top SHAP drivers across rolling monthly windows, providing explicit thresholds for when model deterioration triggers recalibration (PSI > 0.25).
+
 ## What Stage 1 Produces
 
 - A leakage-safe binary PD model.
@@ -25,6 +32,19 @@ To pass regulatory and risk-business review, ensuring survival against real-worl
 - Calibrated probabilities (sigmoid and isotonic).
 - A feature availability audit for governance.
 - Mock applicant scoring examples for business interpretation.
+- Global and Monthly WOE, SHAP, and PSI/CSI drift diagnostics.
+
+### Note on Term-Length Risk Modeling
+In the generated models (e.g. `Raw XGBoost`, `Sigmoid Calibrated`), loan `term` emerges as a top predictive feature (the global SHAP analysis ranks `cat__term_ 36 months` as the #2 most impactful feature). Historically, 60-month loans exhibit significantly higher default rates than 36-month loans due to increased time exposure to life events and adverse borrower selection. 
+
+**Model Output Behavior**:
+Because the model correctly learns to predict "Life-of-Loan Default" based on historical performance, 60-month candidates receive inherently higher Probabilities of Default (PD). As seen in the mock candidate scoring, 60-month applicants (e.g., `CAND_002`, `CAND_004`) frequently fall into "High" or "Very High" risk bands with PDs > 20%, whereas similar 36-month candidates fall into lower bounds.
+
+**Limitations & Options for Future Iterations**:
+While this behavior is historically correct for total default risk, it inherently penalizes borrowers simply for requesting longer terms. Depending on the underwriting goals, future variations could address this by:
+1. **Dropping the `term` feature**: Evaluates borrowers strictly on creditworthiness (FICO, DTI, etc.) at the expense of total predictive power.
+2. **Term-Specific Models**: Breaking the training pipeline into two separate models (one for 36-month, one for 60-month), allowing candidates to be evaluated only against peers with the same loan duration.
+3. **Fixed Time-Horizon Targets**: Changing the target from "Life of Loan" to "Default within First 18 Months," giving both term lengths an identical time window to fail.
 
 ## Main Notebook
 
