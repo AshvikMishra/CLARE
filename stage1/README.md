@@ -1,175 +1,127 @@
 # Stage 1 - Probability of Default (PD)
 
-## Project Overview
-Stage 1 implements the core credit risk model for estimating borrower default probability at loan origination and passing calibrated probabilities into downstream decisioning.
-
-Primary objective:
+Estimates the probability that a 36-month Lending Club loan is charged off, using only information available at origination. The calibrated PD feeds the downstream decision engine (reject inference, approval policy, profit optimisation, loan allocation).
 
 $$
 \hat{p}(x) = P(\text{Default}=1 \mid x,\ t=0)
 $$
 
-This is a production-oriented pipeline, not a toy workflow. It is designed around governance, leakage control, temporal validation, calibration quality, and operational monitoring standards expected in regulated lending environments.
+## Results (2015 out-of-time test set, 283,026 loans)
 
-## Problem Framing
-The model supports origination-time underwriting by answering a business-critical question: given only information available when the loan is booked, what is the borrower-level Probability of Default (PD)?
+| Model | ROC AUC | KS | Brier | Decile ECE | ECE (6 equal-width bins) | Mean PD vs actual |
+|---|---|---|---|---|---|---|
+| Logistic Regression benchmark | 0.674 | 0.253 | 0.235 | 0.325 | 0.325 | 47.4% vs 14.9% |
+| XGBoost, raw | 0.685 | 0.265 | 0.120 | 0.017 | 0.018 | 13.2% vs 14.9% |
+| **XGBoost + sigmoid calibration (selected)** | **0.685** | **0.265** | **0.120** | **0.011** | **0.012** | **13.9% vs 14.9%** |
 
-Two distinct performance dimensions are treated explicitly:
-- **Discrimination**: the model's ability to rank bad loans above good loans (ROC AUC, KS, decile lift).
-- **Calibration**: the model's ability to produce probabilities that match observed default frequencies (ECE, Brier, calibration curves).
+- **Rank ordering:** the riskiest decile defaults at 31.7% and the safest at 3.3%; the riskiest 30% of loans capture 51% of defaults. The score's IV is 0.46, stable at 0.37–0.50 across all 12 months of 2015.
+- **Calibration by decile:** in every decile, predicted PD is within 2 points of the actual default rate (e.g. decile 1: 31.3% predicted vs 31.7% actual).
+- **PD range:** 0.4%–78.6%. No loan is predicted certain to repay or default.
+- **Stability:** monthly score PSI against training is 0.01–0.03, well inside the "stable" band (< 0.10).
+- **Monotonic constraints** cost 0.0004 validation AUC. They remove 1,162 cases in a loan-amount sweep where PD fell as the amount rose (0 remain).
+- The Logistic Regression benchmark uses `class_weight="balanced"`, so its probabilities are deliberately not calibrated. It is a ranking benchmark only.
 
-This separation is central for banking use cases where PD is consumed directly for policy thresholds, pricing, portfolio segmentation, and downstream loss modeling.
+## Data and Scope
 
-## Dataset and Assumptions
+- **Source:** Lending Club accepted loans 2007–2018Q4 (`data/accepted_loans.csv`, 2.26M rows × 151 columns). See the root README for download instructions.
+- **Target:** Fully Paid → 0, Charged Off → 1. Current, Late and other unresolved statuses are excluded.
+- **Scope: 36-month loans only.** Loans are kept only if issued at least 36 months before the latest resolved issue date (Dec 2018), which leaves 2007-06 to 2015-12. A 60-month loan from 2014–2015 could not mature before the data ends, so 60-month PDs could never be validated out-of-time.
+- **Rows:** 2,260,701 raw → 1,345,310 resolved → 1,020,743 with 36-month terms → **618,584 matured**. Default rate 13.9%.
 
-### Data Source
-- Input dataset: ../data/accepted_loans.csv
-- Notebook implementation: ./test-stage-1.ipynb
+## Temporal Split
 
-### Target Definition
-- Keep only unambiguous terminal statuses:
-  - Fully Paid -> 0
-  - Charged Off -> 1
-- Remove ambiguous/intermediate statuses to avoid contamination and target ambiguity.
+| Partition | Vintages | Rows | Default rate | Used for |
+|---|---|---|---|---|
+| Train | 2007–2013 | 172,988 | 12.4% | Fitting the models; walk-forward CV |
+| Validation H1 | Jan–Jun 2014 | 71,955 | 13.2% | Fitting candidate calibrators for comparison |
+| Validation H2 | Jul–Dec 2014 | 90,615 | 14.1% | Scoring the candidate calibrators |
+| Validation (full) | 2014 | 162,570 | 13.7% | Final fit of the chosen calibrator |
+| Test (vault) | 2015 | 283,026 | 14.9% | Final reporting only |
 
-### Time and Maturity Assumptions
-- Parse issue date into issue_date_parsed.
-- Remove recent vintages without sufficient time to realize defaults, reducing right-censoring bias.
-- Derive issue_year and issue_month as permissible origination-time predictors.
+No random shuffling is used anywhere. Walk-forward `TimeSeriesSplit` (5 folds) on the training years gives a CV AUC of 0.669 ± 0.011. The early folds have little data and almost no post-2012 bureau fields.
 
-### Feature Availability and Governance Constraints
-Each candidate variable is audited with four governance fields:
-- Feature
-- Available at Origination?
-- Kept?
-- Reason
+## Feature Selection
 
-This enforces explicit traceability for all include/exclude decisions.
+Selection is **governance-first**: a column is a model input only if it is known at the moment of the lending decision. The audit table in the notebook gives every column a kept/dropped decision and a reason. Rules apply in order:
 
-## Methodology
+1. **Keep overrides:** fields a name token would wrongly drop (`collections_12_mths_ex_med`, `is_joint_app`).
+2. **Explicit drops:**
+   - Post-origination fields: payments, recoveries, `last_fico_*`, and the hardship plan fields `pymnt_plan` / `payment_plan_start_date`. Loans with a plan start date default at 48.6% vs 13.8% without.
+   - Values set after approval: `funded_amnt`, `installment`.
+   - **Lending Club's own risk outputs** (`grade`, `sub_grade`, `int_rate`): using them would copy their model and is circular.
+   - Identifiers and free text.
+   - `zip_code`: a fair-lending proxy concern and sparse; `addr_state` is kept.
+   - `initial_list_status`: an investor-allocation decision.
+   - `issue_year`: does not generalise to unseen years.
+   - `term`: constant in scope.
+3. **Name tokens:** `hardship`, `settlement`, `recovery`, `collection`, `*_pymnt`, `sec_app`, `_joint`.
+4. **Sparse in training:** 14 bureau fields that Lending Club introduced in late 2015 are more than 95% missing in 2007–2013 and are dropped. This is decided on training data only.
 
-### Leakage Prevention and Red-Flag Removals
-To resolve regulatory and risk review flags, the pipeline removes high-risk feature groups before modeling:
-- **Target leakage and post-origination fields**: payment progression, delinquency progression, hardship, and settlement fields (for example hardship_*, settlement_*, next_pymnt_d, total_pymnt, recoveries).
-- **Known proxy leakage**: removed direct risk labels and pricing outcomes such as grade and int_rate.
-- **Zero-variance columns**: fields such as policy_code and hardship_length.
-- **100% missing columns**: fields such as member_id.
-- **High-cardinality free text**: fields such as emp_title, title, and desc.
+**Engineered features:**
+- Joint-aware `total_effective_income` and `effective_dti` (DTI capped at 50).
+- `months_of_credit_history`.
+- Missing FICO and revolving utilisation are filled conservatively and flagged.
+- Binary flags: `multiple_recent_inquiries`, `has_public_record`, `has_recent_delinquency`, `has_mortgage_history`.
 
-In place of leakage-prone shortcuts, the model relies on deeper, origination-safe credit proxies such as months_of_credit_history and multiple_recent_inquiries.
+**Final feature set:** 68 features (62 numeric, 6 categorical).
 
-### Joint Applicant Feature Engineering
-Joint-loan fields are largely sparse (approximately 95% missing) because most observations are individual applicants. Instead of dropping this signal entirely:
-- Create is_joint_app.
-- Coalesce individual and joint fields into robust aggregates:
-  - total_effective_income
-  - effective_dti
-- Drop raw joint fields after consolidation.
+**Supporting evidence** (notebook Section 4, training data only):
+- Every feature has an Information Value (IV). None exceeds 0.5, the threshold at which a feature is checked for leakage.
+- FICO is the strongest single feature (IV 0.14). Most features are individually weak, as expected for a lender that already screened its applicants.
+- A missingness-by-vintage table shows which fields exist from which year.
 
-### Modeling Setup
-- Time-aware split: sort by issue_date_parsed and use first 80% for training, last 20% for out-of-time testing.
-- Confirm both classes appear in each split.
-- If dataset size exceeds threshold, apply sampling only on training data using stratified class preservation; never sample the test partition.
+## Model
 
-Two model families are trained:
-- **Benchmark Logistic Regression**:
-  - Numeric: median imputation + standard scaling
-  - Categorical: most-frequent imputation + one-hot encoding
-- **XGBoost**:
-  - Numeric: median imputation only
-  - Categorical: most-frequent imputation + one-hot encoding
-  - Class imbalance handling via:
+- **Missing values:** XGBoost receives missing numeric values as-is and learns where to send them at each split. Here a missing value can mean "never happened" or "not yet collected" (pre-2012 vintages), so no single fill value would be correct. Categoricals use most-frequent imputation and one-hot encoding.
+- **XGBoost:** 300 trees, depth 5, learning rate 0.05, `hist`, GPU if available. No class reweighting, which would distort probabilities.
+- **Monotonic constraints:**
 
-$$
-	ext{scale\_pos\_weight} = \frac{\#\text{negatives}}{\#\text{positives}}
-$$
+  | Feature | Constraint | Reason |
+  |---|---|---|
+  | `loan_amnt` | PD ↑ | Stage 5 searches over loan amount; a bigger loan must never look safer |
+  | `effective_dti_capped` | PD ↑ | Standard underwriting relationship |
+  | `fico_range_low`, `fico_range_high` | PD ↓ | FICO is built to rank-order risk |
+  | `revol_util` | **Unconstrained** | Risk is U-shaped near 0% utilisation (thin or inactive files) |
 
-### Probability Calibration
-Raw model scores are calibrated using training-only procedures:
-- Platt scaling (sigmoid)
-- Isotonic regression
+- **Calibration:** the model is trained once on 2007–2013. Calibration never sees training rows, and the 2015 test set is never used for any choice.
+  1. **Compare:** raw, Platt (sigmoid) and isotonic calibrators are fitted on 2014 H1 and scored on 2014 H2. The main criterion is **decile ECE** (10 equal-count bins). Equal-width ECE puts most loans into 2–3 bins because PDs cluster below 0.35.
+  2. **Choose:** sigmoid is preferred.
+     - It has 2 parameters, so it is hard to overfit and easy to explain.
+     - It never outputs exactly 0 or 1.
+     - It keeps PD smooth, which Stage 5's loan-size search needs.
+     - An alternative replaces it only if it beats sigmoid's decile ECE by more than 0.005. Isotonic was better by only 0.0005 (0.0055 vs 0.0060), so **sigmoid was selected**.
+     - Isotonic, which this rule rejected, gave 627 test loans a PD of exactly 0 (zero expected loss).
+  3. **Refit:** the sigmoid calibrator is refitted on all of 2014, the most recent data before the test set. This raised the 2015 mean PD from 13.7% to 13.9% (actual 14.9%).
+  - **PD floor:** every PD is clipped to at least 0.05%, the Basel III minimum for retail exposures. The floor is not binding today (the lowest PD is 0.39%); it is a guard.
 
-Implementation uses CalibratedClassifierCV(cv=5, ensemble=False).
+## Explainability and Monitoring (SR 11-7)
 
-### Risk Banding
-Risk segmentation uses dynamic percentile-based thresholds at the 20th, 60th, and 90th percentiles. This replaces static cutoffs and better adapts to population drift and vintage effects.
+- **Conceptual soundness:** the top SHAP drivers are income, FICO, loan amount, accounts opened in the past 24 months, DTI, recent bankcard and inquiry activity, and revolving utilisation. Each is an established credit-risk driver with the expected direction.
+- **Discrimination vs calibration:** reported separately (AUC/KS/IV/deciles vs ECE/Brier/mean PD).
+- **Out-of-time discipline:** three time-ordered partitions; the test set is touched only at the end.
+- **Ongoing monitoring:** monthly score PSI, CSI on the top 5 numeric SHAP features, and monthly IV. Recalibration trigger: PSI > 0.25.
 
-## Validation Strategy
-Validation is intentionally designed to satisfy model risk management expectations and avoid optimistic bias:
-- **No random shuffle for primary validation**: strict future-vintage out-of-time evaluation.
-- **Cross-validation on train only**: 5-fold StratifiedKFold to assess training stability (AUC mean and standard deviation).
-- **Benchmark controls**: compare benchmark Logistic Regression against raw XGBoost, sigmoid-calibrated XGBoost, and isotonic-calibrated XGBoost.
-- **Leakage discipline**: all preprocessing, fitting, and calibration are constrained to training folds/partitions.
+## Limitations
 
-## Model Performance and Interpretation
-Out-of-time evaluation includes:
-- ROC AUC
-- KS statistic (maximum cumulative separation)
-- Brier score
-- Expected Calibration Error (custom implementation)
-- Decile rank-ordering and lift/capture behavior
+- **Mean PD under-predicts the 2015 default rate** (13.9% vs 14.9%, −6.8% on expected loss).
+  - Default rates rose across vintages (12.4% → 13.7% → 14.9%). A calibrator fitted on 2014 cannot anticipate the 2015 deterioration without using 2015 data, which would be leakage.
+  - This is handled in Stage 3 as a stress test: expected loss and profit are reported at PD × 1.0, 1.1 and 1.2.
+- **36-month only:** 60-month loans are out of scope.
+- **Constant features in training:** joint applications (`is_joint_app`, `application_type`) only appear from late 2015, so the model cannot use them yet.
+- **Survivorship:** the model is trained only on approved loans. Stage 2 (reject inference) addresses this.
 
-Visual diagnostics include:
-- Calibration curve with conservative binning for finance-grade stability
-- Predicted probability distribution histogram
-- ROC comparison across benchmark and calibrated variants
+## Outputs (`artifacts/`, gitignored, recreated by the notebook)
 
-Model selection is based on discrimination-calibration trade-offs:
-- Confirm rank-order strength (AUC/KS/lift)
-- Compare calibration quality (ECE/Brier)
-- Check overconfidence/underconfidence
-- Flag potential isotonic overfitting
-- Apply ECE/Brier/AUC tie-break logic for final method choice
-
-## Risk Segmentation and Business Interpretation
-Stage 1 includes mock candidate scoring to translate model output into underwriting narrative:
-- Score five synthetic borrower profiles
-- Report raw PD, calibrated PD, and risk band
-- Demonstrate policy-facing interpretation by applicant archetype
-
-### Term-Length Effect in PD Modeling
-Term is a dominant signal in fitted models (for example, global SHAP ranks cat__term_ 36 months among top features). This is economically intuitive: 60-month loans carry greater exposure horizon and adverse selection risk than 36-month loans.
-
-Observed behavior is consistent with life-of-loan target definition:
-- 60-month candidates (for example CAND_002 and CAND_004) more frequently map to High/Very High risk bands with PD above 20%.
-- Comparable 36-month candidates map to lower PD ranges.
-
-This is historically accurate for total default risk, but introduces a policy trade-off: applicants may be penalized for requested tenor in addition to intrinsic credit quality.
-
-## SR 11-7 Alignment and Model Risk Monitoring
-The pipeline is designed to align with Federal Reserve SR 11-7 model risk principles:
-1. **Conceptual soundness and explainability**: SHAP is used to validate whether top drivers (such as total_effective_income and term) are economically defensible.
-2. **Discrimination vs calibration governance**: rank-order quality (ROC AUC, WOE/IV, decile lift, KS) is explicitly separated from absolute PD calibration quality (ECE, Brier).
-3. **Out-of-time validation discipline**: performance is assessed on future vintages to reflect deployment reality.
-4. **Ongoing monitoring**: Population Stability Index (PSI) on scores and Characteristic Stability Index (CSI) on top SHAP drivers are tracked on rolling monthly windows, with recalibration triggers (for example PSI > 0.25).
-
-## Limitations and Risks
-- **Term-driven risk inflation**: life-of-loan target naturally increases PD for longer-tenor loans.
-- **Isotonic overfitting risk**: non-parametric calibration may overfit in sparse probability regions.
-- **Data representativeness risk**: temporal and macro regime shifts can degrade stability even under strict OOT testing.
-- **Feature scope constraints**: excluding high-cardinality text fields avoids sparse-noise and leakage risk but may leave unmodeled soft information.
-
-## Future Improvements
-Potential next iterations, depending on policy goals:
-1. Remove term from predictors to emphasize pure borrower creditworthiness (with expected discrimination trade-off).
-2. Train term-specific models (36-month and 60-month) so applicants are benchmarked against same-tenor peers.
-3. Redefine target to fixed-horizon default (for example default within first 18 months) to standardize exposure window across terms.
-
-## Key Outputs
-- Leakage-safe binary PD model
-- Out-of-time validation metrics
-- Calibrated probabilities (sigmoid and isotonic)
-- Feature availability governance audit table
-- Inline model diagnostics and calibration visuals
-- Mock applicant scoring table
-- Global and monthly WOE, SHAP, PSI, and CSI diagnostics
+| File | Contents |
+|---|---|
+| `pd_model.joblib` | Calibrated model. `clare.artifacts.load_pd_model().predict_pd(df)` |
+| `feature_list.json` | Features, numeric/categorical split, monotonic constraints, dropped sparse fields |
+| `split.json` | Scope, filters, split definition, row counts |
+| `metrics.json` | Test metrics, CV AUC, constraint cost, calibration choice |
+| `scored_loans.parquet` | All 618,584 loans: split, PD, raw PD, model features, plus non-feature fields for later stages (`int_rate`, `grade`, payments, recoveries, `zip_code`, `title`) |
 
 ## How to Run
-1. Open test-stage-1.ipynb.
-2. Ensure the data path ../data/accepted_loans.csv is available.
-3. Run notebook cells sequentially from data loading through scoring and diagnostics.
 
-## Operating Notes
-- Stage 1 is the reference PD component for downstream allocation logic in later stages.
-- Future modifications should preserve origination-time feature integrity, temporal validation discipline, and calibration governance.
-
+1. Install the dependencies: `pip install -r requirements.txt` (from the repo root).
+2. Place the data as described in the root README.
+3. Run `test-stage-1.ipynb` top to bottom (about 3 minutes on a laptop GPU). The notebook imports shared logic from the repo-root `clare/` package. Set `CLARE_DEVICE=cpu` to force CPU.

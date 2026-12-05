@@ -1,2 +1,6 @@
 accepted_loans.csv
 data/extra_datasets/
+# Stage outputs (recreated by running the notebooks)
+artifacts/
+__pycache__/
+*.pyc

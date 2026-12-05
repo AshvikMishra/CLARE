@@ -1,0 +1,83 @@
+# Stage 1 Changes — PRD
+
+**Goal:** Make the Stage 1 PD model correct and reusable enough for the decision engine. Nothing beyond that.
+
+**Status:** S1-01 to S1-18 implemented on 2026-12-05. Stage 1 is closed.
+
+## Outcome (2015 test set)
+
+| Metric | Before | After |
+|---|---|---|
+| ROC AUC | 0.6745 | **0.6845** |
+| KS | 0.2505 | **0.2649** |
+| Brier | 0.1209 | **0.1199** |
+| ECE (6 equal-width bins) | 0.0155 | **0.0119** |
+| Decile ECE | not measured | **0.0105** |
+| Mean PD vs actual | 13.3% vs 14.9% | **13.9% vs 14.9%** |
+| Score IV | 0.405 | **0.457** |
+| Monthly score PSI | 0.12–0.18 | **0.01–0.03** |
+
+Not directly comparable: "before" included 60-month loans in training and leaked `payment_plan_start_date`.
+
+## Essential (done)
+
+**S1-01 — 36-month scope**
+- Filter to `term == 36` before the maturity filter; `term` is dropped as a feature (constant).
+- Result: 618,584 loans; the validation and test sets now cover the only term the model scores.
+
+**S1-02 — Drop `issue_year`; keep `issue_month`**
+- Removing the calendar year cut monthly score PSI from 0.12–0.18 to 0.01–0.03.
+
+**S1-03 — Monotonic constraints**
+- PD rises with `loan_amnt` and `effective_dti_capped`; PD falls with `fico_range_low` and `fico_range_high`. `revol_util` is unconstrained.
+- Validation AUC cost: 0.0004, within the 0.005 tolerance.
+- Loan-amount sweep (1,000 applicants × 15 amounts): 0 PD decreases, vs 1,162 without constraints.
+
+**S1-04 — Artifacts**
+- `artifacts/` (gitignored): `pd_model.joblib`, `feature_list.json`, `split.json`, `metrics.json`, `scored_loans.parquet` (65 MB, all splits, PD plus non-feature columns).
+
+**S1-10 — Leakage removed**
+- `payment_plan_start_date` and `pymnt_plan` dropped.
+- Evidence: loans with a plan start date default at 48.6% vs 13.8% without.
+
+## Recommended (done)
+
+- **S1-05:** `clare/` package with `config`, `data`, `features`, `calibration`, `metrics` and `artifacts` modules. The notebook only orchestrates.
+- **S1-06:** `scale_pos_weight` removed. Calibrators fitted on 2014 H1 and compared on 2014 H2 (final method and refit: S1-16, S1-17).
+- **S1-07:** `get_xgb_device()` (CUDA with CPU fallback; `CLARE_DEVICE` override), `requirements.txt`, data-download instructions in the root README.
+- **S1-08:** both READMEs rewritten to match the code; results table added.
+- **S1-09:** CSV loaded once.
+- **S1-11:** keep overrides for `collections_12_mths_ex_med` and `is_joint_app`.
+  - `is_joint_app` is constant in training: joint applications start in late 2015.
+- **S1-12:** used XGBoost's native handling of missing values instead of a 999 fill value.
+  - Reason: bureau fields don't exist before about 2012, so a missing value there means "not collected", not "never happened".
+  - The Logistic Regression benchmark gets median imputation plus missing-indicator columns.
+- **S1-13:** `zip_code` dropped (kept as a non-feature column for Stage 2).
+- **S1-14:** `initial_list_status` dropped (100% "f" through 2011, 59% "w" by 2015).
+- **S1-15:**
+  - Missingness-by-vintage table and per-feature IV screening on training data only. No feature has IV > 0.5; FICO is the top feature at 0.14.
+  - 14 late-2015 bureau fields that are > 95% missing in training are dropped.
+
+## Follow-ups (done)
+
+**S1-16 — Sigmoid calibration + PD floor**
+- Problem: isotonic gave 627 test loans a PD of exactly 0 (zero expected loss) and 35 a PD ≥ 0.99. Its step function also creates flat regions and jumps in PD, which Stage 5's loan-size search would chase.
+- Done:
+  - Sigmoid is now the preferred method. An alternative replaces it only if it beats sigmoid's H2 decile ECE by more than 0.005; isotonic beat it by 0.0005, so sigmoid was kept.
+  - PDs are floored at 0.05% (Basel III retail minimum).
+- Result: PD range 0.39%–78.6%; 0 loans at the floor; test AUC unchanged.
+
+**S1-17 — Vintage drift in mean PD**
+- Done: the chosen calibrator is refitted on all of 2014 after the method is chosen. The test set is still untouched.
+- Result: 2015 mean PD 13.7% → 13.9% (actual 14.9%); the expected-loss gap is now −6.8% (was −8.6%).
+- The rest of the gap comes from the 2015 deterioration and is deferred to Stage 3 as a stress test (PD × 1.0 / 1.1 / 1.2).
+
+**S1-18 — Decile ECE**
+- Done: `ece_decile` (10 equal-count bins) is added to every metric table and is the selection criterion. The 6-bin ECE is still reported.
+- Result: test decile ECE 0.0105. Every decile's mean PD is within 2 points of its actual default rate.
+
+## Done when
+
+- [x] The validation and test sets cover every term the model scores.
+- [x] Model metrics are re-reported on the test set after the changes.
+- [x] A Stage 2 notebook can load the model and the scored data without re-running Stage 1 (`clare.artifacts.load_pd_model()`, `load_scored_loans()`).
