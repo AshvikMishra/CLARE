@@ -10,6 +10,15 @@ ARTIFACTS_DIR = REPO_ROOT / "artifacts"
 
 RANDOM_STATE = 42
 
+# XGBoost settings shared by every PD model (Stage 1 and Stage 2). Device is added at runtime.
+XGB_PARAMS = dict(
+    n_estimators=300, learning_rate=0.05, max_depth=5, min_child_weight=5,
+    subsample=0.9, colsample_bytree=0.9, objective="binary:logistic", eval_metric="auc",
+    tree_method="hist", random_state=RANDOM_STATE,
+)
+
+STAGE2_DIR = REPO_ROOT / "artifacts" / "stage2"
+
 # Scope: 36-month loans only (S1-01). 60-month loans cannot mature inside the
 # validation/test vintages, so their PDs could never be validated out-of-time.
 TERM_MONTHS = 36

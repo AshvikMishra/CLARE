@@ -2,7 +2,7 @@
 
 **Goal:** Measure and correct the bias of a model trained only on approved loans, and give rejected applicants a defensible PD so Stages 3–5 can estimate what approving some of them would earn.
 
-**Status:** Ready for implementation · **Effort:** ~1.5–2 days
+**Status:** Implemented 2026-12-05. All 5 acceptance criteria pass; results in `stage-2/README.md`. Follow-up S2-01 (direct uplift) is implemented and selected.
 
 ## Decisions
 
@@ -22,19 +22,21 @@
 
 **Accepted loans:** Stage 1's 36-month population and the same splits: train 2007–2013, validation 2014, test 2015.
 
-**Shared features** (the only fields both files have), built by one function for both files:
+**Shared features** (fields both files have and record the same way):
 
 | Feature | Accepted source | Reject source |
 |---|---|---|
 | `fico` | midpoint of `fico_range_low` / `fico_range_high` | `Risk_Score` |
 | `dti` | `dti` | `Debt-To-Income Ratio` (strip `%`) |
 | `loan_amnt` | `loan_amnt` | `Amount Requested` |
-| `emp_length` | `emp_length` | `Employment Length` |
 | `addr_state` | `addr_state` | `State` |
-| `purpose_group` | `title` → keyword map | `Loan Title` → same keyword map |
+| `purpose_group` | `purpose` (Lending Club purpose code) | `Loan Title`: used as-is if it is already a purpose code (70% of in-policy rejects); otherwise free text is keyword-mapped to the same 14 codes, and anything unmatched becomes `other` |
 
-- `purpose_group` is built from the free-text title in **both** files with the same rules, e.g. "debt consolidation" / "debt_consolidation" → `debt_consolidation`, and anything unmatched → `other`. Accepted loans' clean `purpose` field is not used, so the two populations are measured the same way.
-- Excluded: zip code (fair-lending concern, consistent with S1-13) and dates (application date ≠ issue date; avoids vintage effects).
+- **Employment length is excluded.**
+  - 65% of in-policy rejects from 2011 onwards say "< 1 year", against 8% of accepted loans. This looks like a form default or missing-value code in the rejects file.
+  - The field is barely predictive among accepted loans (12.8% vs 12.4% default rate).
+  - A field recorded differently for the two populations would make the model treat the recording difference as risk.
+- Also excluded: zip code (fair-lending concern, consistent with S1-13) and dates (application date ≠ issue date; avoids vintage effects).
 
 ## Models
 
@@ -51,7 +53,7 @@ All models use XGBoost with Stage 1's settings and monotonic constraints: PD fal
 |---|---|---|
 | **Accepts-only (KGB)** | No correction | The control. Every method is measured against it. |
 | **Fuzzy augmentation** | Each reject enters training twice: as bad with weight PD_KGB, as good with weight 1 − PD_KGB | The industry-standard benchmark reviewers expect. It assumes rejects behave like accepted look-alikes, so it mostly confirms the KGB model; showing that is itself a finding. |
-| **Parceling with uplift** (primary) | As fuzzy, but the bad weight is **k × PD_KGB** (capped at 0.95) | Lending Club rejected applicants using far more data than the 6 shared fields, so rejects are likely riskier than accepted look-alikes. k measures that gap, **estimated from data** (experiment below), not assumed. |
+| **Parceling with uplift** (primary) | As fuzzy, but the bad weight is **k × PD_KGB** (capped at 0.95) | Lending Club rejected applicants using far more data than the 5 shared fields, so rejects are likely riskier than accepted look-alikes. k measures that gap, **estimated from data** (experiment below), not assumed. |
 
 **Not included:**
 - **Inverse-probability reweighting:** it assumes rejection depends only on the shared fields. That's false here, because Lending Club used the full bureau file. Weights also become unstable where the acceptance rate is low.
@@ -83,7 +85,7 @@ The 2015 test set is not used in the experiment.
 - **Code:**
   - `clare/rejects.py`: load, filter and build shared features for both files.
   - `clare/reject_inference.py`: methods, k estimation and the pseudo-reject experiment.
-- **Notebook:** `stage2/stage2-reject-inference.ipynb`, plus `stage2/README.md`.
+- **Notebook:** `stage-2/stage2-reject-inference.ipynb`, plus `stage-2/README.md`.
 - **Artifacts in `artifacts/stage2/`:**
   - `kgb_model.joblib` and `ri_model.joblib`
   - `scored_rejects.parquet`: in-policy rejects with shared features, PD_KGB, PD_RI, application date and an `expansion_pool` flag (Jan–Oct 2013)
@@ -92,10 +94,10 @@ The 2015 test set is not used in the experiment.
 
 ## Acceptance Criteria
 
-- [ ] On 2014 pseudo-rejects, the winning method has lower absolute bias than accepts-only.
-- [ ] On 2015 accepted loans, the RI model's AUC is within 0.01 of the KGB model's.
-- [ ] For rejects, mean PD_RI ≥ mean PD_KGB, and PD_RI falls as FICO rises and rises with DTI.
-- [ ] The artifacts load in a fresh session and reproduce the saved PDs.
+- [x] On 2014 pseudo-rejects, the winning method has lower absolute bias than accepts-only.
+- [x] On 2015 accepted loans, the RI model's AUC is within 0.01 of the KGB model's.
+- [x] For rejects, mean PD_RI ≥ mean PD_KGB, and PD_RI falls as FICO rises and rises with DTI.
+- [x] The artifacts load in a fresh session and reproduce the saved PDs.
 
 ## Assumptions and Risks
 
@@ -103,5 +105,15 @@ The 2015 test set is not used in the experiment.
 - **Unknown term:** rejected applications have no term field; they are treated as 36-month requests.
 - **Score mismatch:** accepted FICO is a range midpoint, while the reject score is a single value. Mean difference around 2 points; accepted as is.
 - **Repeat applicants:** the same person may appear several times. The data has no ID to deduplicate, so this is noted as a limitation.
-- **Title mapping noise:** pre-2013 titles are free text. Unmatched titles become `other`; the mapping coverage rate is reported.
+- **Title mapping noise:** 30% of reject titles are free text. Unmatched titles become `other`; the share that maps to a specific code is reported.
 - **Weak shared model:** the KGB model will rank worse than Stage 1 (AUC expected well below 0.685). This is why Stage 1 stays the scorer for accepted applicants.
+
+## Follow-up (done)
+
+**S2-01 — Direct uplift for rejects: PD_reject = min(k × PD_KGB, 0.95)**
+- **Problem:** parceling still under-predicted 2014 pseudo-rejects by 4.9 pts. The shared features can't tell rejects from accepted look-alikes, so the correction was spread across both groups.
+- **Done:** added `uplift` as a 4th method in the pseudo-reject experiment, judged by the same winner rule.
+- **Result:**
+  - Bias on 2014 pseudo-rejects: −1.0 / −1.0 / −0.9 pts at 20 / 30 / 40% reject rates (parceling: −6.4 / −4.9 / −3.8). **Uplift selected.**
+  - Accepted applicants are unchanged (2015 AUC 0.630).
+  - Rejects' mean PD is 27.2%; k × 0.8 and × 1.2 give 21.8% and 32.6%.
