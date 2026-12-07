@@ -16,10 +16,20 @@ from clare.config import ARTIFACTS_DIR, STAGE2_DIR, STAGE3_DIR, STAGE4_DIR  # no
 NEEDED = [ARTIFACTS_DIR / "pd_model.joblib", ARTIFACTS_DIR / "scored_loans.parquet",
           STAGE2_DIR / "ri_model.joblib", STAGE3_DIR / "priced_pd.joblib", STAGE4_DIR / "engine.json"]
 missing = [str(p.relative_to(REPO_ROOT)) for p in NEEDED if not p.exists()]
-if missing:
-    pytest.skip(f"artifacts missing ({missing}); run the Stage 1-4 notebooks first", allow_module_level=True)
+ARTIFACT_FREE = {"test_economics.py"}   # closed-form checks: run on a fresh clone too
 
 SAMPLE = 2000
+
+
+def pytest_collection_modifyitems(config, items):
+    """Without the notebook outputs, skip the tests that read them (a module-level skip here would
+    abort collection) and still run the artifact-free ones."""
+    if not missing:
+        return
+    skip = pytest.mark.skip(reason=f"artifacts missing ({', '.join(missing)}); run the Stage 1-5 notebooks first")
+    for item in items:
+        if item.path.name not in ARTIFACT_FREE:
+            item.add_marker(skip)
 
 
 @pytest.fixture(scope="session")

@@ -49,8 +49,8 @@ _drop(
     "Replaced by an engineered feature",
 )
 _drop(["zip_code"], "Fair-lending proxy risk; ~900 sparse categories [S1-13]")
-_drop(["addr_state"], "Geography is a redlining proxy; Stage 5 showed removing it costs AUC 0.0007 and 0.7% of "
-      "realised NPV while narrowing state approval gaps (lowest ratio 0.82 -> 0.94). Kept for monitoring [S1-19]")
+_drop(["addr_state"], "Geography is a redlining proxy; Stage 5 showed removing it costs AUC 0.0005 and 0.3% of "
+      "realised NPV while narrowing state approval gaps (lowest ratio 0.84 -> 0.94). Kept for monitoring [S1-19]")
 _drop(
     ["initial_list_status"],
     "Lending Club investor-allocation decision, not a borrower attribute; drifts over time [S1-14]",
