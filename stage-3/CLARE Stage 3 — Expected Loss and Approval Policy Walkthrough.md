@@ -2,6 +2,8 @@
 
 Dec 7, 2026 · @Ashvik Mishra
 
+> **Update, Dec 7, 2026 (after Stage 5) [S1-19].** Stage 1 was re-trained without state and Stage 3 re-run. The economics (LGD 0.897, f(k), g(T)) are unchanged. The primary policy now approves **88.6%** of the 2015 book and realises **$75.7M vs $67.3M (+$8.4M)** at a 13.9% default rate, against $76.1M (+$8.8M) in this walkthrough. Price-aware coefficients: −1.213 + 0.782·logit(PD) + 0.0613·rate; τ = 0.315. Under PD × 1.2 the policy earns $77.4M. Current figures are in [README.md](README.md).
+
 ## The big picture
 
 Stage 3 turns PD into approve/decline decisions and checks them against what the loans actually earned. On the 2015 test year the primary policy approves 88.4% of Lending Club's book and realises $76.1M of NPV against the book's $67.3M (+$8.8M, +13%), at a 13.9% default rate against 14.9%.
@@ -472,3 +474,14 @@ For grade A, Stage 1's mean PD of 7.1% is above the 6.4% break-even of a 6% loan
 | Price-blind loses $2.4M in grade A | 21.96 − 19.52 = 2.44 |
 | Price-blind declines 28% of grade A | 1 − 0.723 = 0.277 |
 | Blind valuation's riskiest decile has the wrong sign | Expected −0.70 vs realised +0.16 (2014) |
+
+## Changes from the fixes PRD
+
+A code review of all five stages ([docs/fixes-PRD.md](../docs/fixes-PRD.md), Dec 7, 2026) changed nothing in the Stage 3 economics or policy ($75.7M vs $67.3M on 2015). It added:
+
+| Fix | What it means for Stage 3 |
+| --- | --- |
+| What the profit model leaves out [F-11] | Origination fees (1–6% at Lending Club) would raise NPV; capital held against loans and operating costs beyond the 1% servicing fee would lower it. Decisions stay sound because the policy and Lending Club's book are valued under the same assumptions, but the dollar levels are not a full P&L. Table in the README |
+| A second PD ceiling [F-03] | `pd_max` here (1.0) applies when Lending Club's rate is known. Stage 4 adds a ceiling for loans it prices itself (0.29), chosen so the engine-priced 2014 book is no riskier than this policy's 2014 book (12.90%). Out-of-time on 2015 it holds: 13.81% vs this policy's 13.91% |
+| Rate-driven reason [F-14, F-15] | When the engine reproduces this policy on 2015, a loan declined at Lending Club's rate that the engine would approve at its own price is told "Offered interest rate too low for the risk" (19,320 of 32,147 declines) |
+| Model version [F-04, F-19] | Stage 3's `provenance.json` records the Stage 1 model; Stage 4 records a hash of `priced_pd.joblib` and `policy.json`. Re-running Stage 3 means re-running Stages 4–5 |

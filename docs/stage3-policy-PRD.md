@@ -23,7 +23,7 @@
 - **Measured values:**
   - LGD 0.897 (flat across grades, 0.86–0.91).
   - PD_max = 1.0 (the guard does not bind on 2014).
-  - τ = 0.325.
+  - τ = 0.315 (0.325 before S1-19).
 
 ## Decisions
 
@@ -112,7 +112,7 @@ Every parameter is chosen on **2014**. **2015 is used only for the final report.
 
 ## Acceptance Criteria
 
-- [x] On 2015, the primary policy's **realised NPV beats Lending Club's book**, at a default rate ≤ Lending Club's: **$76.1M vs $67.3M (+$8.8M) at 13.9% vs 14.9%**.
+- [x] On 2015, the primary policy's **realised NPV beats Lending Club's book**, at a default rate ≤ Lending Club's: **$75.7M vs $67.3M (+$8.4M) at 13.9% vs 14.9%** (after S1-19; $76.1M with state).
 - [x] The economics check on 2014 passes: total ratio 1.01, with no decile of the wrong sign.
 - [x] No parameter uses 2015 data.
 - [x] The primary policy still beats the book under PD × 1.1 (+$10.3M), and the × 1.2 results are reported (+$10.9M).
