@@ -21,7 +21,7 @@ MAX_DTI = 35.0
 MIN_AMOUNT, MAX_AMOUNT = 1000, 35000
 
 SHARED_NUMERIC = ["fico", "dti", "loan_amnt"]
-SHARED_CATEGORICAL = ["addr_state", "purpose_group"]
+SHARED_CATEGORICAL = ["purpose_group"]  # addr_state removed from all PD models [S1-19]; kept as a column for monitoring
 SHARED_FEATURES = SHARED_NUMERIC + SHARED_CATEGORICAL
 
 PURPOSE_CODES = {

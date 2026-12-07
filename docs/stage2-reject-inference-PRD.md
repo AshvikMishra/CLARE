@@ -29,7 +29,7 @@
 | `fico` | midpoint of `fico_range_low` / `fico_range_high` | `Risk_Score` |
 | `dti` | `dti` | `Debt-To-Income Ratio` (strip `%`) |
 | `loan_amnt` | `loan_amnt` | `Amount Requested` |
-| `addr_state` | `addr_state` | `State` |
+| `addr_state` | `addr_state` | `State` (recorded, but not a model input since S1-19) |
 | `purpose_group` | `purpose` (Lending Club purpose code) | `Loan Title`: used as-is if it is already a purpose code (70% of in-policy rejects); otherwise free text is keyword-mapped to the same 14 codes, and anything unmatched becomes `other` |
 
 - **Employment length is excluded.**
@@ -53,7 +53,7 @@ All models use XGBoost with Stage 1's settings and monotonic constraints: PD fal
 |---|---|---|
 | **Accepts-only (KGB)** | No correction | The control. Every method is measured against it. |
 | **Fuzzy augmentation** | Each reject enters training twice: as bad with weight PD_KGB, as good with weight 1 − PD_KGB | The industry-standard benchmark reviewers expect. It assumes rejects behave like accepted look-alikes, so it mostly confirms the KGB model; showing that is itself a finding. |
-| **Parceling with uplift** (primary) | As fuzzy, but the bad weight is **k × PD_KGB** (capped at 0.95) | Lending Club rejected applicants using far more data than the 5 shared fields, so rejects are likely riskier than accepted look-alikes. k measures that gap, **estimated from data** (experiment below), not assumed. |
+| **Parceling with uplift** (primary) | As fuzzy, but the bad weight is **k × PD_KGB** (capped at 0.95) | Lending Club rejected applicants using far more data than the shared fields, so rejects are likely riskier than accepted look-alikes. k measures that gap, **estimated from data** (experiment below), not assumed. |
 
 **Not included:**
 - **Inverse-probability reweighting:** it assumes rejection depends only on the shared fields. That's false here, because Lending Club used the full bureau file. Weights also become unstable where the acceptance rate is low.
@@ -63,7 +63,7 @@ All models use XGBoost with Stage 1's settings and monotonic constraints: PD fal
 
 Uses accepted loans, whose outcomes are known, to test which method recovers hidden outcomes.
 
-1. **Simulate Lending Club's richer view:** score training-window accepted loans with a Stage 1-spec model (68 features), using out-of-fold predictions (5 folds) to avoid in-sample optimism.
+1. **Simulate Lending Club's richer view:** score training-window accepted loans with a Stage 1-spec model (67 features since S1-19; 68 when first run), using out-of-fold predictions (5 folds) to avoid in-sample optimism.
 2. **Pseudo-reject:** the riskiest **30%** by that PD are treated as rejects, with outcomes hidden. Sensitivity runs use 20% and 40%.
 3. **Estimate k** on the training window: k = actual default rate of pseudo-rejects ÷ mean PD_KGB of pseudo-rejects, where the KGB model is trained on pseudo-accepts only. Also reported by FICO band.
 4. **Evaluate out-of-time on 2014:** pseudo-reject the riskiest 30% of 2014 accepted loans using the final Stage 1 model (out-of-sample for 2014). Score every method on:

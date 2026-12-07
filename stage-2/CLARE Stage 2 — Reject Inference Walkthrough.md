@@ -2,6 +2,8 @@
 
 Dec 6, 2026 · @Ashvik Mishra
 
+> **Update, Dec 7, 2026 (after Stage 5) [S1-19].** State was removed from the shared features, which are now **FICO, DTI, amount and purpose**. On the re-run the pseudo-reject experiment chose uplift again, with **k = 1.732** (was 1.753). Uplift's bias on 2014 pseudo-rejects is −0.9 pts (accepts-only −10.3). Rejected applicants' mean PD goes from 16.0% (accepts-only) to **27.8%**; the KGB 2015 AUC is still 0.630. This walkthrough keeps the original run's figures. Current figures are in [README.md](README.md).
+
 ## The big picture
 
 Stage 2 gives rejected applicants a PD that corrects for selection bias: reject PD = min(1.753 × accepts-only PD, 0.95). A model trained on approved loans alone gives in-policy rejects a mean PD of 15.5%; after correction it is 27.2%.
@@ -347,4 +349,15 @@ Stage 2's design decisions are recorded in `docs/stage2-reject-inference-PRD.md`
 
 **What does a reject PD of 27% mean in money?** On an $8,000 exposure with 70% loss given default, expected loss is 0.27 × 0.70 × $8,000 = $1,512, against $868 at the uncorrected 15.5%.
 
-**How would someone use the model?** `load_model("ri_model", STAGE2_DIR).predict_pd(df)` on a DataFrame with `fico, dti, loan_amnt, addr_state, purpose_group`, for rejected applicants only. Applied to approved applicants it would wrongly multiply their PD by 1.75.
+**How would someone use the model?** Through the Stage 4 engine: `DecisionEngine.load().decide(applicant, route="shared")` with `fico`, `dti`, `loan_amnt` and `purpose_group` (state is no longer used). Directly, `load_model("ri_model", STAGE2_DIR).predict_pd(df)` on those four fields, for rejected applicants only. Applied to approved applicants it would wrongly multiply their PD by 1.73.
+
+## Changes from the fixes PRD
+
+A code review of all five stages ([docs/fixes-PRD.md](../docs/fixes-PRD.md), Dec 7, 2026) changed nothing in the Stage 2 model or its results (k = 1.732). It added:
+
+| Fix | What it means for Stage 2 |
+| --- | --- |
+| k is the top model risk [F-09] | The root README's model risk register lists k first. It is measured on pseudo-rejects (the riskiest 30% by Stage 1), while Lending Club also rejected for reasons the data doesn't show (verification, fraud, policy), so the real gap may be larger. Mitigation: rejected applicants must stay profitable at k × 1.2, and a PD ceiling keeps the combined book at Lending Club's default rate. Validation needs outcomes from a small test-and-learn sample of approved rejects |
+| Explicit route [F-01] | The engine never sends an applicant to this model on its own: the caller must say `route="shared"`. Before, a full application missing one field was silently scored here, at 1.73× the PD |
+| DTI limit [F-21] | The engine accepts rejected applicants only with DTI < 35, the range k was measured on (full applications: < 40) |
+| Model version [F-04, F-19] | Stage 2's `provenance.json` records the Stage 1 model it was built from; Stage 4 records a hash of Stage 2's outputs. Re-running Stage 2 means re-running Stages 4–5 |
