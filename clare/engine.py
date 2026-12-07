@@ -6,7 +6,9 @@ same logic vectorised for backtests (the two give identical results).
 PD routing (by what is known about the applicant):
   full application + Lending Club rate  -> Stage 3 price-aware PD   (route "full", rate given)
   full application, no rate             -> Stage 1 PD               (route "full", rate=None)
-  rejected applicant, 5 shared features -> Stage 2 uplift PD        (route "shared")
+  rejected applicant, 4 shared features -> Stage 2 uplift PD        (route "shared")
+The route is always given by the caller [F-01]: a missing field never silently switches an applicant
+to the rejected-applicant model.
 
 Pricing: a given rate is used as is. Otherwise the rate is risk-based: the lowest rate whose
 expected return reaches the hurdle (the median expected return of the 2014 book Stage 3
@@ -17,19 +19,30 @@ above the request). PD is re-scored at each amount because loan_amnt is a model 
 amount with the highest E[NPV] is kept (ties go to the larger amount). Off in the headline: its
 realised gain depends on how much of the loan-amount effect is causal, which the data can't show.
 
-Risk limit: approval also needs PD <= pd_max (full applications) or reject_pd_max (rejected
-applicants), chosen so the portfolio default rate stays at or below Lending Club's.
+Risk limit: approval also needs PD <= a ceiling chosen so the portfolio default rate stays at or
+below Lending Club's: pd_max (full application at Lending Club's rate), pd_max_risk_based (full
+application priced by the engine, set on 2014 [F-03]) or reject_pd_max (rejected applicants).
+
+Loading checks that the Stage 2-4 artifacts were built from the current Stage 1 model [F-04], and that
+Stage 4 was built from the current Stage 2-3 outputs [F-19].
+
+Input checks (all raise ApplicationError): the route's fields must be present [F-01]; decide() takes one
+row [F-17]; a given rate must be an annual % in [min_rate, max_rate] and the installment must fit it
+[F-16]. Hard rules give a missing FICO or DTI its own reason [F-18], and rejected applicants need
+DTI < max_dti_shared (35), the range the uplift k was measured on [F-21]. Raw applications are
+validated and engineered by `clare.schema.prepare_applications` before they reach the engine [F-02].
 """
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 import numpy as np
 import pandas as pd
 
-from .artifacts import load_json, load_model, load_pd_model
+from .artifacts import check_provenance, load_json, load_model, load_pd_model
 from .config import STAGE2_DIR, STAGE3_DIR, STAGE4_DIR
-from .economics import loan_economics, pd_band
-from .reasons import (REASON_DOWNSIZED, REASON_NO_PRICE, REASON_RISK_LIMIT, REASON_STRESS, reason_text,
-                      top_reasons)
+from .economics import loan_economics, monthly_installment, pd_band
+from .reasons import (REASON_DOWNSIZED, REASON_NO_PRICE, REASON_RATE_TOO_LOW, REASON_RISK_LIMIT, REASON_STRESS,
+                      reason_text, top_reasons)
+from .schema import ApplicationError
 
 ROUTES = ("full", "shared")
 
@@ -43,16 +56,24 @@ class EngineConfig:
     min_amount: float = 1000.0
     max_amount: float = 35000.0
     min_fico: float = 660.0
-    max_dti: float = 40.0            # Lending Club's 2014-15 limit (in-policy rejects are all < 35)
+    max_dti: float = 40.0            # Lending Club's 2014-15 limit (full applications)
+    max_dti_shared: float = 35.0     # rejected applicants: the uplift k was measured on rejects with DTI < 35 [F-21]
+    min_rate: float = 1.0            # % - a given rate outside [min_rate, max_rate] is an input error [F-16]
+    max_rate: float = 40.0
     k_stress: float = 1.2            # reject uplift stress: approve rejects only if E[NPV] > 0 at k x this
     approve_hurdle: float = 0.0      # approve if E[NPV] > this
-    pd_max: float = 1.0              # Stage 3 PD ceiling (full applications)
+    pd_max: float = 1.0              # Stage 3 PD ceiling (full applications at Lending Club's rate)
+    pd_max_risk_based: float = 1.0   # PD ceiling for full applications priced by the engine (set on 2014) [F-03]
     reject_pd_max: float = 1.0       # PD ceiling for rejected applicants: keeps the combined book within the risk limit
     sizing: bool = False             # offer smaller amounts (off in the headline: its gain can't be validated)
+    pd_overlay: float = 1.0          # downturn overlay on the decision PD (Stage 5 option, off by default) [S5-F3]
+    reason_reference: dict = field(default_factory=dict)  # feature -> 2014 median, for direction-aware reasons
 
     @classmethod
     def load(cls, out_dir=STAGE4_DIR):
-        return cls(**load_json("engine.json", out_dir))
+        saved = load_json("engine.json", out_dir)
+        known = cls.__dataclass_fields__
+        return cls(**{k: v for k, v in saved.items() if k in known})
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -76,12 +97,25 @@ class DecisionEngine:
         self._build_rate_table()
 
     @classmethod
-    def load(cls, config: EngineConfig | None = None):
-        """Engine from saved Stage 1-3 artifacts (and Stage 4's engine.json if config is None and it exists)."""
+    def load(cls, config: EngineConfig | None = None, device: str | None = None, check: bool = True):
+        """Engine from saved Stage 1-3 artifacts (and Stage 4's engine.json if config is None and it exists).
+
+        device: "cpu" or "cuda" for prediction (None keeps the training device). Use "cpu" for serving:
+                single applicants are faster on the CPU and the input needs no copy to the GPU.
+        check:  verify that the Stage 2-4 artifacts were built from the current Stage 1 model [F-04].
+        """
+        stages = [STAGE2_DIR, STAGE3_DIR]
         if config is None and (STAGE4_DIR / "engine.json").exists():
             config = EngineConfig.load()
-        return cls(load_pd_model(), load_model("priced_pd", STAGE3_DIR), load_model("ri_model", STAGE2_DIR),
-                   load_json("policy.json", STAGE3_DIR), config)
+            stages.append(STAGE4_DIR)   # also checks Stage 4 was built from the current Stage 2-3 outputs [F-19]
+        if check:
+            check_provenance(*stages)
+        engine = cls(load_pd_model(), load_model("priced_pd", STAGE3_DIR), load_model("ri_model", STAGE2_DIR),
+                     load_json("policy.json", STAGE3_DIR), config)
+        if device is not None:
+            for parts in engine._models.values():
+                parts["booster"].set_param({"device": device})
+        return engine
 
     # --- model plumbing ---------------------------------------------------------------------------
     @staticmethod
@@ -103,6 +137,11 @@ class DecisionEngine:
         kgb = self.ri_model.kgb
         p = np.clip(raw, kgb.pd_floor, 1 - kgb.pd_floor)
         return np.minimum(self.ri_model.k * k_scale * p, self.ri_model.max_pd)
+
+    def _overlay(self, p):
+        """Optional downturn overlay on the decision PD (1.0 = off)."""
+        o = self.config.pd_overlay
+        return p if o == 1.0 else np.minimum(np.asarray(p) * o, 0.99)
 
     # --- economics and pricing --------------------------------------------------------------------
     def _economics(self, amount, rate, pd_, bands, installment=None) -> pd.DataFrame:
@@ -148,11 +187,16 @@ class DecisionEngine:
         # A joint application with no joint DTI recorded falls back to the individual DTI.
         dti = (X["effective_dti_capped"].fillna(X["dti"]) if route == "full" else X["dti"]).to_numpy(float)
         amt = X["loan_amnt"].to_numpy(float)
+        max_dti = c.max_dti if route == "full" else c.max_dti_shared
         fails = [[] for _ in range(len(X))]
-        for i in np.flatnonzero(~(fico >= c.min_fico)):
+        for i in np.flatnonzero(np.isnan(fico)):
+            fails[i].append("No credit score on file")                      # [F-18]
+        for i in np.flatnonzero(fico < c.min_fico):
             fails[i].append(f"Credit score below the {c.min_fico:.0f} policy minimum")
-        for i in np.flatnonzero(~(dti < c.max_dti)):
-            fails[i].append(f"Debt-to-income ratio at or above the {c.max_dti:.0f}% policy limit")
+        for i in np.flatnonzero(np.isnan(dti)):
+            fails[i].append("Debt-to-income ratio not provided")
+        for i in np.flatnonzero(dti >= max_dti):
+            fails[i].append(f"Debt-to-income ratio at or above the {max_dti:.0f}% policy limit")
         for i in np.flatnonzero(~((amt >= c.min_amount) & (amt <= c.max_amount))):
             fails[i].append(f"Requested amount outside ${c.min_amount:,.0f}-${c.max_amount:,.0f}")
         return fails
@@ -176,11 +220,15 @@ class DecisionEngine:
         c = self.config
         stress = (route == "shared") if stress is None else stress
         sizing = c.sizing if sizing is None else sizing
-        pd_ceiling = c.pd_max if route == "full" else c.reject_pd_max
+        if route == "shared":
+            pd_ceiling = c.reject_pd_max
+        else:
+            pd_ceiling = c.pd_max if rate is not None else c.pd_max_risk_based
         n = len(X)
         req = X["loan_amnt"].to_numpy(float)
         rate = None if rate is None else np.asarray(rate, dtype=float)
         installment = None if installment is None else np.asarray(installment, dtype=float)
+        self._check_price_inputs(req, rate, installment)
         hard = self._hard_rules(X, route)
         eligible = np.array([not h for h in hard])
 
@@ -208,11 +256,11 @@ class DecisionEngine:
             pd_model = self._pd_from_raw(raw, route)
             bands = pd_band(pd_model)
             if rate is not None:
-                pd_val = self.priced_pd.predict(pd_model, rate[idx])
+                pd_val = self._overlay(self.priced_pd.predict(pd_model, rate[idx]))
                 r = rate[idx]
                 priced = np.ones(len(idx), dtype=bool)
             else:
-                pd_val = pd_model
+                pd_val = self._overlay(pd_model)
                 r = self.required_rate(pd_val, bands)
                 priced = r <= c.rate_cap
                 r = np.minimum(r, c.rate_cap)
@@ -221,7 +269,8 @@ class DecisionEngine:
             npv_stress = np.full(len(idx), np.nan)
             pd_s = np.full(len(idx), np.nan)
             if stress:
-                pd_s = self._pd_from_raw(raw, route, k_scale=c.k_stress) if route == "shared" else np.minimum(pd_val * c.k_stress, 0.99)
+                pd_s = (self._overlay(self._pd_from_raw(raw, route, k_scale=c.k_stress)) if route == "shared"
+                        else np.minimum(pd_val * c.k_stress, 0.99))
                 npv_stress = self._economics(amt[idx], r, pd_s, bands, inst)["e_npv"].to_numpy()
             ok = priced & ((npv_stress > 0) if stress else True)
             any_priced[idx] |= priced
@@ -264,6 +313,19 @@ class DecisionEngine:
         decline_type[rest & (decline_type == "")] = "unprofitable"
         out["decline_type"] = decline_type
 
+        # A known-rate application declined as unprofitable, which the engine would approve at its own
+        # risk-based price: the given rate is too low for the risk [F-14].
+        rate_too_low = np.zeros(n, dtype=bool)
+        if rate is not None and "pd_model" in at_request:
+            ridx, pm = at_request["pd_model"]
+            pv = self._overlay(pm)
+            rb = self.required_rate(pv, pd_band(pm))
+            unprof = decline_type[ridx] == "unprofitable"
+            # ...and only if the engine would approve it at its own price: within the cap AND the risk-based
+            # PD ceiling [F-15]. Otherwise a higher rate wouldn't help, and the reason would mislead.
+            rate_too_low[ridx] = (unprof & (rb <= c.rate_cap) & (rb > rate[ridx])
+                                  & (pv <= c.pd_max_risk_based))
+
         codes = [[] for _ in range(n)]
         texts = [list(h) for h in hard]
         if reasons:
@@ -272,30 +334,74 @@ class DecisionEngine:
             for i, feats in zip(need, shap):
                 lead = {"no_price": REASON_NO_PRICE, "stress": REASON_STRESS,
                         "risk_limit": REASON_RISK_LIMIT}.get(decline_type[i])
+                if rate_too_low[i]:
+                    lead = REASON_RATE_TOO_LOW
                 if out["downsized"].iat[i]:
                     lead = REASON_DOWNSIZED
                 seen = [lead] if lead else []
                 for f in feats:
-                    t = reason_text(f)
+                    value = X[f].iat[i] if f in X.columns else None
+                    t = reason_text(f, value, c.reason_reference.get(f))
                     if t not in seen:
                         seen.append(t)
                         codes[i].append(f)
                 texts[i] = seen[:3]
-                codes[i] = codes[i][:3]
+                # Codes list only the feature reasons actually shown [F-06].
+                codes[i] = codes[i][:3 - (1 if lead else 0)]
         for j in range(3):
             out[f"reason_{j + 1}"] = [t[j] if len(t) > j else "" for t in texts]
         out["reason_codes"] = ["|".join(cs) for cs in codes]
         return out
 
-    def decide(self, applicant, route: str | None = None, rate: float | None = None,
+    def _check_price_inputs(self, req, rate, installment):
+        """A given rate must be an annual % (12.39, not 0.1239) and the installment must fit it [F-16]."""
+        c, problems = self.config, []
+        if rate is not None:
+            if rate.shape != req.shape:
+                problems.append(f"rate needs one value per applicant ({len(req)}), got {rate.size}")
+            else:
+                bad = ~((rate >= c.min_rate) & (rate <= c.max_rate))
+                if bad.any():
+                    problems.append(f"rate must be an annual percentage in [{c.min_rate:g}, {c.max_rate:g}] "
+                                    f"(e.g. 12.39); got {rate[bad][:3].tolist()}")
+        if installment is not None:
+            if rate is None:
+                problems.append("installment needs a rate")
+            elif installment.shape != req.shape:
+                problems.append(f"installment needs one value per applicant ({len(req)}), got {installment.size}")
+            elif not problems:
+                # Lending Club may fund less than requested, so the installment can be lower. It can be a little
+                # higher: 51 of 618,584 Lending Club loans (0.008%) are 2-14% above the formula at their recorded
+                # rate (rates modified after issue). 15% headroom keeps them and still catches unit errors.
+                cap = monthly_installment(req, rate) * 1.15
+                bad = ~((installment > 0) & (installment <= cap))
+                if bad.any():
+                    problems.append("installment must be positive and no more than the amortising payment for the "
+                                    f"requested amount at the given rate; got {installment[bad][:3].tolist()}")
+        if problems:
+            raise ApplicationError(problems)
+
+    def required_fields(self, route: str) -> list[str]:
+        """Model features plus the fields the hard rules read, for a route."""
+        if route not in ROUTES:
+            raise ApplicationError(f"route must be one of {ROUTES}, got {route!r}")
+        extra = ["dti"] if route == "full" else []
+        return list(dict.fromkeys(self._models[route]["features"] + extra))
+
+    def decide(self, applicant, route: str, rate: float | None = None,
                installment: float | None = None, sizing: bool | None = None) -> dict:
         """One applicant (dict, Series or 1-row DataFrame) -> decision record (dict).
 
-        route defaults to "full" if every Stage 1 feature is present, else "shared".
+        route is required [F-01]: "full" (engineered Stage 1 features) or "shared" (a rejected
+        applicant's fico, dti, loan_amnt, purpose_group). Every field of the route must be present as a
+        key; a missing value (None/NaN) is allowed where the model handles it.
         """
         X = applicant if isinstance(applicant, pd.DataFrame) else pd.DataFrame([dict(applicant)])
-        if route is None:
-            route = "full" if set(self._models["full"]["features"]).issubset(X.columns) else "shared"
+        if len(X) != 1:
+            raise ApplicationError(f"decide() takes one applicant, got {len(X)} rows; use decide_batch()")  # [F-17]
+        missing = [f for f in self.required_fields(route) if f not in X.columns]
+        if missing:
+            raise ApplicationError(f"route {route!r} needs these fields, which are missing: {missing}")
         rec = self.decide_batch(X, route, rate=None if rate is None else [rate],
                                 installment=None if installment is None else [installment], sizing=sizing)
         return rec.iloc[0].to_dict()
