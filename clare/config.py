@@ -18,6 +18,12 @@ XGB_PARAMS = dict(
 )
 
 STAGE2_DIR = REPO_ROOT / "artifacts" / "stage2"
+STAGE3_DIR = REPO_ROOT / "artifacts" / "stage3"
+
+# Stage 3 lender economics (balance-sheet lender).
+COST_OF_FUNDS = 0.03        # annual; cash flows are discounted at this rate
+SERVICING_FEE = 0.01        # share of every borrower payment
+RECOVERY_LAG_MONTHS = 6     # recoveries arrive this long after the last payment (charge-off ~120 days past due, then collection)
 
 # Scope: 36-month loans only (S1-01). 60-month loans cannot mature inside the
 # validation/test vintages, so their PDs could never be validated out-of-time.
