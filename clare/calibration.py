@@ -54,7 +54,11 @@ class CalibratedPD:
 
         Clipped to [pd_floor, 1 - pd_floor] so no loan is ever certain to repay or default.
         """
-        p = self.raw_score(X)
+        return self.calibrate(self.raw_score(X))
+
+    def calibrate(self, p):
+        """Map raw model scores to calibrated, floored PDs (used by the Stage 4 engine's fast path)."""
+        p = np.asarray(p, dtype=float)
         if self.method == "sigmoid":
             p = self.calibrator_.predict_proba(_logit(p).reshape(-1, 1))[:, 1]
         elif self.method == "isotonic":

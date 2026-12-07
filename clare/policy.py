@@ -77,6 +77,23 @@ def choose_pd_max(df: pd.DataFrame, max_default_rate: float, grid=None, hurdle: 
     return float(max(feasible)) if feasible else float(min(grid))
 
 
+def choose_reject_pd_max(book_loans: int, book_defaults: float, reject_pd, max_default_rate: float,
+                         grid=None) -> float:
+    """Loosest PD ceiling on added (rejected) applicants keeping the combined book's default rate within the limit.
+
+    Combined default rate = (book defaults + sum of added PDs) / (book loans + added loans), where
+    `reject_pd` holds the PDs of applicants the engine would otherwise approve.
+    """
+    p = np.sort(np.asarray(reject_pd, dtype=float))
+    grid = np.round(np.arange(0.01, 1.0001, 0.001), 3) if grid is None else grid
+    feasible = []
+    for c in grid:
+        n = np.searchsorted(p, c, side="right")
+        if (book_defaults + p[:n].sum()) / (book_loans + n) <= max_default_rate:
+            feasible.append(c)
+    return float(max(feasible)) if feasible else 0.0
+
+
 def choose_pd_cutoff(df: pd.DataFrame, max_default_rate: float, grid=None, objective: str = "r_npv"):
     """PD cutoff maximising total `objective` subject to default rate <= max_default_rate."""
     grid = np.round(np.arange(0.03, 0.5001, 0.005), 3) if grid is None else grid

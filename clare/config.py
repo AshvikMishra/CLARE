@@ -19,6 +19,7 @@ XGB_PARAMS = dict(
 
 STAGE2_DIR = REPO_ROOT / "artifacts" / "stage2"
 STAGE3_DIR = REPO_ROOT / "artifacts" / "stage3"
+STAGE4_DIR = REPO_ROOT / "artifacts" / "stage4"
 
 # Stage 3 lender economics (balance-sheet lender).
 COST_OF_FUNDS = 0.03        # annual; cash flows are discounted at this rate
