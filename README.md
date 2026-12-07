@@ -1,5 +1,7 @@
 # CLARE: Credit Lending Approval and Risk Engine
 
+[![tests](https://github.com/AshvikMishra/CLARE/actions/workflows/tests.yml/badge.svg)](https://github.com/AshvikMishra/CLARE/actions/workflows/tests.yml)
+
 An end-to-end consumer credit decision system built on Lending Club data (2007–2015, 36-month loans). For each applicant it estimates the probability of default (PD), prices the loan, decides whether to approve and for how much, and explains every decline. Each stage is backtested against what actually happened to Lending Club's loans.
 
 ## Results
@@ -7,10 +9,10 @@ An end-to-end consumer credit decision system built on Lending Club data (2007�
 | | Result (2015 out-of-time test unless noted) |
 |---|---|
 | **PD model** | AUC 0.684 · KS 0.265 · Brier 0.120 · decile ECE 0.011 (no geography inputs) |
-| **Reject inference** | Bias on hidden rejects cut from −10.6 pts to −1.0 pt |
+| **Reject inference** | Bias on hidden rejects (2014 pseudo-rejects) cut from −10.3 pts to −0.9 pt |
 | **Approval policy** | **$75.7M vs Lending Club's $67.3M realised NPV (+12.5%)**, with a lower default rate (13.9% vs 14.9%) |
 | **Expansion (2013, expected)** | **+26,824 loans (+34%) and +$17.7M expected NPV** from Lending Club's rejected applicants, at Lending Club's default rate |
-| **Risk and compliance** | 2008-style stress: the book's expected NPV goes from +$122M to −$75M. CECL day-1 reserve within 0.5% of 2014 realised losses. State removed from the model (costs 0.3% of NPV); lowest state approval ratio 0.94 |
+| **Risk and compliance** | 2008-style stress: the book's expected NPV goes from +$122M to −$75M. CECL day-1 reserve 1.00× realised losses on 2014 (the calibration year) and 0.89× on 2015 (out of time). State removed from the model (costs 0.3% of NPV); lowest state approval ratio 0.94 |
 
 ## How It Works
 
@@ -27,9 +29,9 @@ applicant ─► hard rules ─► PD ─────────────►
 | 2. Reject inference | PD for applicants Lending Club rejected, using an uplift chosen in a pseudo-reject experiment (k = 1.732) | Rejected applicants' mean PD 16.0% → 27.8% | [stage-2](stage-2/README.md) |
 | 3. Expected loss and policy | Per-loan cash-flow NPV: LGD 0.897, prepayment, default timing, 3% cost of funds, 1% servicing fee. Approve if E[NPV] > 0 | +$8.4M vs Lending Club on 2015; robust to PD, LGD and funding stress tests | [stage-3](stage-3/README.md) |
 | 4. Decision engine | `decide(applicant, route)`: PD from the route the caller names (full application or rejected applicant), raw-input validation, risk-based pricing, optional sizing, reason codes, expansion to rejected applicants | Matches Stage 3 on 2015; +34% loans on 2013 rejected applicants | [stage-4](stage-4/README.md) |
-| 5. Stress, CECL, fairness | Recession scenarios from 40 years of Fed loss data, lifetime-loss reserve with roll-forward, fair-lending checks on proxy groups; state removed from the models, direction-aware reason texts, optional downturn overlay | Mild-recession policy would have earned $76.2M (vs $75.7M) at a 12.4% default rate (hindsight, 2015); 2014 reserve 1.00× realised | [stage-5](stage-5/README.md) |
+| 5. Stress, CECL, fairness | Recession scenarios from 40 years of Fed loss data, lifetime-loss reserve with roll-forward, fair-lending checks on proxy groups; state removed from the models, direction-aware reason texts, optional downturn overlay | Mild-recession policy would have earned $76.2M (vs $75.7M) at a 12.4% default rate (hindsight, 2015); reserve 1.00× realised on 2014, 0.89× on 2015 | [stage-5](stage-5/README.md) |
 
-Each stage's design decisions and deviations are recorded in [docs/](docs/).
+Each stage's design decisions and deviations are recorded in [docs/](docs/). Likely reviewer questions, with answers and the key figures, are in [docs/defending-CLARE.md](docs/defending-CLARE.md).
 
 ## Quick Start
 
@@ -55,6 +57,10 @@ engine.decide(X, route="full", rate=12.39, installment=167.0)   # at a given rat
 
 ## Setup
 
+**Fastest route (no dataset needed):** `pip install -r requirements.lock`, then `python tools/fetch_artifacts.py` downloads the trained models and outputs of all five stages (123 MB, checksum-verified) from the [`artifacts-v1` release](https://github.com/AshvikMishra/CLARE/releases/tag/artifacts-v1). The Quick Start and all 56 tests then work straight away.
+
+**Full rebuild from the raw data:**
+
 1. `pip install -r requirements.lock` to reproduce the published numbers exactly (Python 3.12.7), or `pip install -r requirements.txt` for minimum versions. XGBoost uses CUDA when it's available.
 2. Download the Kaggle dataset "Lending Club" by wordsforthewise and unzip both `.csv.gz` files.
 3. Save the files:
@@ -66,7 +72,7 @@ engine.decide(X, route="full", rate=12.39, installment=167.0)   # at a given rat
    - `stage-3/stage3-policy.ipynb`
    - `stage-4/stage4-decision-engine.ipynb`
    - `stage-5/stage5-risk.ipynb` (downloads public FRED series once)
-5. `python -m pytest tests -q` (56 tests, about 7 seconds) checks the saved artifacts: every stage's acceptance criteria (Stage 1's from its saved metrics), provenance across all stages, engine = Stage 3, single = batch, monotonicity, closed-form economics, input validation and the fixes in [docs/fixes-PRD.md](docs/fixes-PRD.md).
+5. `python -m pytest tests -q` (56 tests, about 7 seconds) checks the saved artifacts: every stage's acceptance criteria (Stage 1's from its saved metrics), provenance across all stages, engine = Stage 3, single = batch, monotonicity, closed-form economics, input validation and the fixes in [docs/fixes-PRD.md](docs/fixes-PRD.md). On a fresh clone, before the notebooks have run, only the 5 closed-form economics tests run and the rest are skipped.
 
 Re-running a stage means re-running every later stage: each stage records the versions of the Stage 1 model and the earlier outputs it was built from, and the engine won't load a mix. The Stage 4 and 5 notebooks are generated by `tools/build_nb4.py` and `tools/build_nb5.py`; `tools/run_nb.py` executes a notebook in place.
 
@@ -79,7 +85,8 @@ clare/          package: data, features, calibration, metrics, artifacts, reject
 stage-1..5/     notebook, README and walkthrough per stage
 docs/           PRD per stage: decisions, deviations, acceptance criteria; fixes-PRD for the review fixes
 tests/          pytest suite on the saved artifacts
-tools/          notebook builders for Stages 4-5 and a notebook runner
+tools/          notebook builders for Stages 4-5, a notebook runner, and fetch_artifacts.py
+.github/        CI: economics tests on every push, full suite against the released models
 artifacts/      models and scored data written by the notebooks (gitignored)
 data/           raw Lending Club files (gitignored)
 ```
@@ -108,6 +115,15 @@ Ordered by how much of the result depends on each assumption.
 | 4 | **Loan sizing is causal only in part** | A smaller loan's lower PD comes from the model; how much is causal is unknown | Sizing is off in the headline; its effect is reported as a range | A randomised amount test |
 | 5 | **Profit model omissions** | Origination fees, capital and operating costs are not modelled | Decisions compared with Lending Club's book under the same assumptions | Full product P&L |
 
+### Other Limitations
+
+- **Modest discrimination, slight under-prediction.** AUC 0.684 is typical for Lending Club data but weak in absolute terms. The 2015 mean PD is 13.8% against 14.9% actual: calibration is fitted on 2014, and defaults rose in 2015. It isn't corrected on 2015 because that would use the test year.
+- **Reserve shortfall follows from it.** The day-1 CECL reserve on the 2015 book is $181.5M; realised losses needed $224.5M of provisions, so $43M lands as extra provisions in 2016–17. Across all 2015 Lending Club loans the reserve covers 0.89× of realised losses (Stage 5).
+- **Narrow data.** One lender, 36-month loans, originations 2007–2015. The training period has no full recession, so the stress scenarios use assumed loss multipliers from Fed data, not loans observed in a downturn.
+- **Fairness is checked on proxies only.** The data has no protected attributes, so fair-lending checks use region, state and other proxy groups. In the 2013 expansion pool, 25 of 39 states have approval ratios below 0.8; after controlling for credit mix they are 0.95–1.08. A real deployment would need a proper disparate-impact review.
+- **Input tolerance.** A supplied installment may be up to 15% above the amortising payment, because some real Lending Club loans are (rates modified after issue). Tighter checks would reject genuine loans.
+- **Research code, not a service.** The engine is a Python library loaded in-process. There is no API, live monitoring or retraining job yet (see Roadmap).
+
 ## Roadmap
 
 - [x] Stage 1: PD model
@@ -116,3 +132,7 @@ Ordered by how much of the result depends on each assumption.
 - [x] Stage 4: Decision engine, sizing and expansion
 - [x] Stage 5: Recession stress, CECL and fair-lending checks
 - [ ] Next: serving project (scoring API, drift job, dashboard, structured logs, p95 latency)
+
+## Licence
+
+Code under the [MIT licence](LICENSE). The data is the public Lending Club loan data from Kaggle and is not redistributed here; the released artifacts contain models and scores derived from it.
