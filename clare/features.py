@@ -48,7 +48,9 @@ _drop(
     ],
     "Replaced by an engineered feature",
 )
-_drop(["zip_code"], "Fair-lending proxy risk; ~900 sparse categories (addr_state kept) [S1-13]")
+_drop(["zip_code"], "Fair-lending proxy risk; ~900 sparse categories [S1-13]")
+_drop(["addr_state"], "Geography is a redlining proxy; Stage 5 showed removing it costs AUC 0.0007 and 0.7% of "
+      "realised NPV while narrowing state approval gaps (lowest ratio 0.82 -> 0.94). Kept for monitoring [S1-19]")
 _drop(
     ["initial_list_status"],
     "Lending Club investor-allocation decision, not a borrower attribute; drifts over time [S1-14]",
@@ -93,10 +95,11 @@ MONOTONE_CONSTRAINTS = {
 }
 
 # Non-feature columns carried into the scored output for later stages (S1-04):
-# pricing (Stage 3-4), recoveries for LGD (Stage 3), shared fields for reject inference (Stage 2).
+# pricing (Stage 3-4), recoveries for LGD (Stage 3), shared fields for reject inference (Stage 2),
+# geography for fair-lending monitoring (Stage 5; not a model input).
 PASSTHROUGH_COLS = [
     "id", "loan_status", "term", "int_rate", "grade", "sub_grade",
-    "funded_amnt", "installment", "annual_inc", "dti", "zip_code", "title",
+    "funded_amnt", "installment", "annual_inc", "dti", "zip_code", "addr_state", "title",
     "total_pymnt", "total_rec_prncp", "total_rec_int", "total_rec_late_fee",
     "recoveries", "collection_recovery_fee", "last_pymnt_d",
 ]

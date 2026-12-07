@@ -2,22 +2,22 @@
 
 **Goal:** Make the Stage 1 PD model correct and reusable enough for the decision engine. Nothing beyond that.
 
-**Status:** S1-01 to S1-18 implemented on 2026-12-05. Stage 1 is closed.
+**Status:** S1-01 to S1-18 implemented on 2026-12-05. S1-19 (state removed) implemented on 2026-12-07 after the Stage 5 fair-lending review. Stage 1 is closed.
 
 ## Outcome (2015 test set)
 
 | Metric | Before | After |
 |---|---|---|
-| ROC AUC | 0.6745 | **0.6845** |
-| KS | 0.2505 | **0.2649** |
-| Brier | 0.1209 | **0.1199** |
-| ECE (6 equal-width bins) | 0.0155 | **0.0119** |
-| Decile ECE | not measured | **0.0105** |
-| Mean PD vs actual | 13.3% vs 14.9% | **13.9% vs 14.9%** |
-| Score IV | 0.405 | **0.457** |
+| ROC AUC | 0.6745 | **0.6838** |
+| KS | 0.2505 | **0.2647** |
+| Brier | 0.1209 | **0.1200** |
+| ECE (6 equal-width bins) | 0.0155 | **0.0117** |
+| Decile ECE | not measured | **0.0111** |
+| Mean PD vs actual | 13.3% vs 14.9% | **13.8% vs 14.9%** |
+| Score IV | 0.405 | **0.456** |
 | Monthly score PSI | 0.12–0.18 | **0.01–0.03** |
 
-Not directly comparable: "before" included 60-month loans in training and leaked `payment_plan_start_date`.
+Not directly comparable: "before" included 60-month loans in training and leaked `payment_plan_start_date`. "After" is the current model, without state (S1-19); with state it was AUC 0.6845, decile ECE 0.0105, mean PD 13.9%.
 
 ## Essential (done)
 
@@ -75,6 +75,14 @@ Not directly comparable: "before" included 60-month loans in training and leaked
 **S1-18 — Decile ECE**
 - Done: `ece_decile` (10 equal-count bins) is added to every metric table and is the selection criterion. The 6-bin ECE is still reported.
 - Result: test decile ECE 0.0105. Every decile's mean PD is within 2 points of its actual default rate.
+
+## After Stage 5 (done)
+
+**S1-19 — Remove `addr_state`**
+- Problem: geography is a redlining proxy. With state as an input, the Stage 5 fair-lending review found the lowest state approval ratio at 0.82 (close to the four-fifths flag) and state effects in PD beyond credit controls.
+- Done: `addr_state` is dropped from Stage 1 and from Stage 2's shared features (`SHARED_CATEGORICAL = ["purpose_group"]`). It stays in the scored data as a passthrough column for fair-lending monitoring.
+- Result (2015, measured by retraining with state in Stage 5): AUC 0.6838 vs 0.6843; realised NPV $75.7M vs $76.0M (−$0.2M, 0.3%); lowest state approval ratio 0.94 vs 0.84.
+- Trade-off: state-level calibration is slightly worse without state (13 states flagged vs 11; mean absolute gap 1.8 vs 1.6 pts). Even approval rates were judged worth more than state-level accuracy.
 
 ## Done when
 

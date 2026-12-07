@@ -2,6 +2,8 @@
 
 Dec 6, 2026 · @Ashvik Mishra
 
+> **Update, Dec 7, 2026 (after Stage 5) [S1-19].** `addr_state` is no longer a feature: geography is a redlining proxy, and Stage 5 showed removing it costs AUC 0.0005 and $0.2M (0.3%) of 2015 realised NPV while raising the lowest state approval ratio from 0.84 to 0.94. It stays in the scored data for fair-lending monitoring. This walkthrough describes the model as first built (68 features). The current model has **67 features (62 numeric, 5 categorical)**. Its 2015 test metrics: AUC 0.6838 (was 0.6845), KS 0.2647, Brier 0.1200, decile ECE 0.0111 (was 0.0105), mean PD 13.8% vs 14.9% actual (−7.1% on expected loss), score IV 0.456, PD range 0.40%–83.6%. Current figures are in [README.md](README.md).
+
 ## The big picture
 
 Stage 1 builds a **Probability of Default (PD) model**. It takes what a lender knows about an applicant on the day they apply and outputs the chance the loan will end in charge-off. On the locked 2015 test year the final model scores AUC 0.685, and its average predicted PD is 13.9% against an actual 14.9%.
@@ -617,4 +619,16 @@ Eighteen changes (S1-01 to S1-18) were made and recorded in `docs/stage1-changes
 
 **What does a PD of 0.20 mean in money?** On an $8,000 exposure with 70% loss given default, expected loss is 0.20 × 0.70 × $8,000 = $1,120. Later stages set price so interest covers that loss plus costs.
 
-**How would someone use the model?** `from clare.artifacts import load_pd_model`, then `load_pd_model().predict_pd(df)` on a DataFrame holding the 68 features.
+**How would someone use the model?** `from clare.artifacts import load_pd_model`, then `load_pd_model().predict_pd(df)` on a DataFrame holding the 67 features. For raw application fields, run them through `clare.schema.prepare_applications` first: it validates them and builds the engineered features with the same code used in training. In production the model is used through the Stage 4 engine, `DecisionEngine.load().decide(...)`.
+
+## Changes from the fixes PRD
+
+A code review of all five stages ([docs/fixes-PRD.md](../docs/fixes-PRD.md), Dec 7, 2026) changed nothing in the Stage 1 model or its results. It added:
+
+| Fix | What it means for Stage 1 |
+| --- | --- |
+| Censoring measured [F-10] | Only 147 of 283,173 2015 loans (0.05%) were still open when the data was taken; counting all of them as defaults would move the 2015 default rate by at most 0.02 points. The 2,749 "Does not meet the credit policy" loans (2007–10, 27.7% default rate) stay excluded. Both are in the README |
+| Tuning note [F-14] | The XGBoost settings (300 trees, depth 5, learning rate 0.05) were fixed, not searched. A time-aware tuning run is a known, out-of-scope improvement |
+| Model version [F-04] | Every later stage records a hash of `pd_model.joblib` and `feature_list.json`. Re-training Stage 1 means re-running Stages 2–5; the engine refuses to load a mix |
+| Raw input [F-02] | `clare/schema.py` turns raw application fields into the engineered features with `engineer_features`, so training and serving share one code path. On 300 raw July-2015 applications it reproduces the scored PDs exactly |
+| Tests [F-05] | `tests/` checks, among others, that PD never falls as the amount rises and never rises with FICO (the monotone constraints) |

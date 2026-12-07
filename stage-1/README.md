@@ -10,15 +10,15 @@ $$
 
 | Model | ROC AUC | KS | Brier | Decile ECE | ECE (6 equal-width bins) | Mean PD vs actual |
 |---|---|---|---|---|---|---|
-| Logistic Regression benchmark | 0.674 | 0.253 | 0.235 | 0.325 | 0.325 | 47.4% vs 14.9% |
-| XGBoost, raw | 0.685 | 0.265 | 0.120 | 0.017 | 0.018 | 13.2% vs 14.9% |
-| **XGBoost + sigmoid calibration (selected)** | **0.685** | **0.265** | **0.120** | **0.011** | **0.012** | **13.9% vs 14.9%** |
+| Logistic Regression benchmark | 0.672 | 0.252 | 0.237 | 0.328 | 0.328 | 47.6% vs 14.9% |
+| XGBoost, raw | 0.684 | 0.265 | 0.120 | 0.017 | 0.018 | 13.2% vs 14.9% |
+| **XGBoost + sigmoid calibration (selected)** | **0.684** | **0.265** | **0.120** | **0.011** | **0.012** | **13.8% vs 14.9%** |
 
-- **Rank ordering:** the riskiest decile defaults at 31.7% and the safest at 3.3%; the riskiest 30% of loans capture 51% of defaults. The score's IV is 0.46, stable at 0.37–0.50 across all 12 months of 2015.
-- **Calibration by decile:** in every decile, predicted PD is within 2 points of the actual default rate (e.g. decile 1: 31.3% predicted vs 31.7% actual).
-- **PD range:** 0.4%–78.6%. No loan is predicted certain to repay or default.
+- **Rank ordering:** the riskiest decile defaults at 31.5% and the safest at 3.2%; the riskiest 30% of loans capture 51% of defaults. The score's IV is 0.46, stable at 0.38–0.47 across all 12 months of 2015.
+- **Calibration by decile:** in every decile, predicted PD is within 2 points of the actual default rate (e.g. decile 1: 31.2% predicted vs 31.5% actual).
+- **PD range:** 0.4%–83.6%. No loan is predicted certain to repay or default.
 - **Stability:** monthly score PSI against training is 0.01–0.03, well inside the "stable" band (< 0.10).
-- **Monotonic constraints** cost 0.0004 validation AUC. They remove 1,162 cases in a loan-amount sweep where PD fell as the amount rose (0 remain).
+- **Monotonic constraints** cost 0.0006 validation AUC. They remove 1,427 cases in a loan-amount sweep where PD fell as the amount rose (0 remain).
 - The Logistic Regression benchmark uses `class_weight="balanced"`, so its probabilities are deliberately not calibrated. It is a ranking benchmark only.
 
 ## Data and Scope
@@ -27,6 +27,8 @@ $$
 - **Target:** Fully Paid → 0, Charged Off → 1. Current, Late and other unresolved statuses are excluded.
 - **Scope: 36-month loans only.** Loans are kept only if issued at least 36 months before the latest resolved issue date (Dec 2018), which leaves 2007-06 to 2015-12. A 60-month loan from 2014–2015 could not mature before the data ends, so 60-month PDs could never be validated out-of-time.
 - **Rows:** 2,260,701 raw → 1,345,310 resolved → 1,020,743 with 36-month terms → **618,584 matured**. Default rate 13.9%.
+- **Unresolved loans dropped from the test year [F-10]:** loans still open when the data was taken (last payment March 2019) have no outcome. In 2015 only **147 of 283,173** 36-month loans (0.05%) are unresolved: 72 Current, 61 Late (31–120 days), 9 In Grace, 5 Late (16–30 days). Almost all are from late 2015 (October 16, November 27, December 98; December is 0.32% of its 30,339 loans). Counting every one of them as a default would raise the 2015 default rate by at most 0.02 points, so the censoring is immaterial and no sensitivity run was needed.
+- **"Does not meet the credit policy" loans are excluded [F-10]:** 2,749 loans from 2007–10 (352, 831, 565, 1,001 by year; 2,438 of them 36-month) carry the status "Does not meet the credit policy. Status: Fully Paid / Charged Off" (1,988 paid, 761 charged off, a 27.7% default rate). They were issued under a different credit policy and stay out of training (about 1.4% of the training rows would have come from them).
 
 ## Temporal Split
 
@@ -38,7 +40,7 @@ $$
 | Validation (full) | 2014 | 162,570 | 13.7% | Final fit of the chosen calibrator |
 | Test (vault) | 2015 | 283,026 | 14.9% | Final reporting only |
 
-No random shuffling is used anywhere. Walk-forward `TimeSeriesSplit` (5 folds) on the training years gives a CV AUC of 0.669 ± 0.011. The early folds have little data and almost no post-2012 bureau fields.
+No random shuffling is used anywhere. Walk-forward `TimeSeriesSplit` (5 folds) on the training years gives a CV AUC of 0.667 ± 0.011. The early folds have little data and almost no post-2012 bureau fields.
 
 ## Feature Selection
 
@@ -50,7 +52,8 @@ Selection is **governance-first**: a column is a model input only if it is known
    - Values set after approval: `funded_amnt`, `installment`.
    - **Lending Club's own risk outputs** (`grade`, `sub_grade`, `int_rate`): using them would copy their model and is circular.
    - Identifiers and free text.
-   - `zip_code`: a fair-lending proxy concern and sparse; `addr_state` is kept.
+   - `zip_code`: a fair-lending proxy concern and sparse.
+   - `addr_state` [S1-19]: geography is a redlining proxy. Stage 5 showed that removing it costs 0.0005 AUC and $0.2M (0.3%) of 2015 realised NPV, and raises the lowest state approval ratio from 0.84 to 0.94. It is kept as a column for fair-lending monitoring.
    - `initial_list_status`: an investor-allocation decision.
    - `issue_year`: does not generalise to unseen years.
    - `term`: constant in scope.
@@ -63,7 +66,7 @@ Selection is **governance-first**: a column is a model input only if it is known
 - Missing FICO and revolving utilisation are filled conservatively and flagged.
 - Binary flags: `multiple_recent_inquiries`, `has_public_record`, `has_recent_delinquency`, `has_mortgage_history`.
 
-**Final feature set:** 68 features (62 numeric, 6 categorical).
+**Final feature set:** 67 features (62 numeric, 5 categorical).
 
 **Supporting evidence** (notebook Section 4, training data only):
 - Every feature has an Information Value (IV). None exceeds 0.5, the threshold at which a feature is checked for leakage.
@@ -89,26 +92,27 @@ Selection is **governance-first**: a column is a model input only if it is known
      - It has 2 parameters, so it is hard to overfit and easy to explain.
      - It never outputs exactly 0 or 1.
      - It keeps PD smooth, which Stage 5's loan-size search needs.
-     - An alternative replaces it only if it beats sigmoid's decile ECE by more than 0.005. Isotonic was better by only 0.0005 (0.0055 vs 0.0060), so **sigmoid was selected**.
-     - Isotonic, which this rule rejected, gave 627 test loans a PD of exactly 0 (zero expected loss).
-  3. **Refit:** the sigmoid calibrator is refitted on all of 2014, the most recent data before the test set. This raised the 2015 mean PD from 13.7% to 13.9% (actual 14.9%).
-  - **PD floor:** every PD is clipped to at least 0.05%, the Basel III minimum for retail exposures. The floor is not binding today (the lowest PD is 0.39%); it is a guard.
+     - An alternative replaces it only if it beats sigmoid's decile ECE by more than 0.005. Isotonic was no better (0.0068 vs 0.0067), so **sigmoid was selected**.
+     - Isotonic, which this rule rejected, can give loans a PD of exactly 0 (zero expected loss); in an earlier run it did so for 627 test loans.
+  3. **Refit:** the sigmoid calibrator is refitted on all of 2014, the most recent data before the test set. This raised the 2015 mean PD from 13.6% to 13.8% (actual 14.9%).
+  - **PD floor:** every PD is clipped to at least 0.05%, the Basel III minimum for retail exposures. The floor is not binding today (the lowest PD is 0.40%); it is a guard.
 
 ## Explainability and Monitoring (SR 11-7)
 
-- **Conceptual soundness:** the top SHAP drivers are income, FICO, loan amount, accounts opened in the past 24 months, DTI, recent bankcard and inquiry activity, and revolving utilisation. Each is an established credit-risk driver with the expected direction.
+- **Conceptual soundness:** the top SHAP drivers are FICO, income, loan amount, accounts opened in the past 24 months, DTI, recent bankcard and inquiry activity, and revolving utilisation. Each is an established credit-risk driver with the expected direction.
 - **Discrimination vs calibration:** reported separately (AUC/KS/IV/deciles vs ECE/Brier/mean PD).
 - **Out-of-time discipline:** three time-ordered partitions; the test set is touched only at the end.
 - **Ongoing monitoring:** monthly score PSI, CSI on the top 5 numeric SHAP features, and monthly IV. Recalibration trigger: PSI > 0.25.
 
 ## Limitations
 
-- **Mean PD under-predicts the 2015 default rate** (13.9% vs 14.9%, −6.8% on expected loss).
+- **Mean PD under-predicts the 2015 default rate** (13.8% vs 14.9%, −7.1% on expected loss).
   - Default rates rose across vintages (12.4% → 13.7% → 14.9%). A calibrator fitted on 2014 cannot anticipate the 2015 deterioration without using 2015 data, which would be leakage.
   - This is handled in Stage 3 as a stress test: expected loss and profit are reported at PD × 1.0, 1.1 and 1.2.
 - **36-month only:** 60-month loans are out of scope.
 - **Constant features in training:** joint applications (`is_joint_app`, `application_type`) only appear from late 2015, so the model cannot use them yet.
 - **Survivorship:** the model is trained only on approved loans. Stage 2 (reject inference) addresses this.
+- **Hyperparameters were fixed, not tuned [F-14]:** 300 trees, depth 5, learning rate 0.05 were chosen up front and never searched. A time-aware tuning run (train on earlier years, score on later ones) might add some AUC; it is out of scope because every later stage would have to be re-run.
 
 ## Outputs (`artifacts/`, gitignored, recreated by the notebook)
 
@@ -118,7 +122,7 @@ Selection is **governance-first**: a column is a model input only if it is known
 | `feature_list.json` | Features, numeric/categorical split, monotonic constraints, dropped sparse fields |
 | `split.json` | Scope, filters, split definition, row counts |
 | `metrics.json` | Test metrics, CV AUC, constraint cost, calibration choice |
-| `scored_loans.parquet` | All 618,584 loans: split, PD, raw PD, model features, plus non-feature fields for later stages (`int_rate`, `grade`, payments, recoveries, `zip_code`, `title`) |
+| `scored_loans.parquet` | All 618,584 loans: split, PD, raw PD, model features, plus non-feature fields for later stages (`int_rate`, `grade`, payments, recoveries, `zip_code`, `addr_state`, `title`) |
 
 ## How to Run
 
