@@ -16,7 +16,7 @@ from clare.config import ARTIFACTS_DIR, STAGE2_DIR, STAGE3_DIR, STAGE4_DIR  # no
 NEEDED = [ARTIFACTS_DIR / "pd_model.joblib", ARTIFACTS_DIR / "scored_loans.parquet",
           STAGE2_DIR / "ri_model.joblib", STAGE3_DIR / "priced_pd.joblib", STAGE4_DIR / "engine.json"]
 missing = [str(p.relative_to(REPO_ROOT)) for p in NEEDED if not p.exists()]
-ARTIFACT_FREE = {"test_economics.py"}   # closed-form checks: run on a fresh clone too
+ARTIFACT_FREE = {"test_economics.py", "test_replay.py"}   # closed-form checks: run on a fresh clone too
 
 SAMPLE = 2000
 

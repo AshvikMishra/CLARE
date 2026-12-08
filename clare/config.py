@@ -6,7 +6,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = REPO_ROOT / "data"
 ACCEPTED_PATH = DATA_DIR / "accepted_loans.csv"
 REJECTED_PATH = DATA_DIR / "extra_datasets" / "rejected_loans.csv"
-ARTIFACTS_DIR = REPO_ROOT / "artifacts"
+# Saved model outputs. CLARE_ARTIFACTS_DIR points the service at the committed serving bundle (service/model) [S6-03].
+ARTIFACTS_DIR = Path(os.environ.get("CLARE_ARTIFACTS_DIR", REPO_ROOT / "artifacts"))
 
 RANDOM_STATE = 42
 
@@ -17,9 +18,10 @@ XGB_PARAMS = dict(
     tree_method="hist", random_state=RANDOM_STATE,
 )
 
-STAGE2_DIR = REPO_ROOT / "artifacts" / "stage2"
-STAGE3_DIR = REPO_ROOT / "artifacts" / "stage3"
-STAGE4_DIR = REPO_ROOT / "artifacts" / "stage4"
+STAGE2_DIR = ARTIFACTS_DIR / "stage2"
+STAGE3_DIR = ARTIFACTS_DIR / "stage3"
+STAGE4_DIR = ARTIFACTS_DIR / "stage4"
+STAGE6_DIR = ARTIFACTS_DIR / "stage6"
 
 # Stage 3 lender economics (balance-sheet lender).
 COST_OF_FUNDS = 0.03        # annual; cash flows are discounted at this rate

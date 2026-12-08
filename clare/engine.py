@@ -117,6 +117,30 @@ class DecisionEngine:
                 parts["booster"].set_param({"device": device})
         return engine
 
+    def with_overrides(self, cost_of_funds: float | None = None, pd_model=None, **config_changes):
+        """A copy of the engine with a different funding cost, Stage 1 PD model or settings [S6-10, S6-13].
+
+        The copy shares the fitted models (nothing is reloaded). cost_of_funds (annual, e.g. 0.045) changes
+        the discount rate of every NPV and therefore the risk-based rate table; pd_model swaps the calibrated
+        Stage 1 PD (e.g. a recalibrated challenger, which must use the same booster). The original is unchanged.
+        """
+        import copy
+        from dataclasses import replace
+        new = copy.copy(self)
+        new.config = replace(self.config, **config_changes)
+        new.econ_kwargs = dict(self.econ_kwargs)
+        if cost_of_funds is not None:
+            new.econ_kwargs["cof"] = float(cost_of_funds)
+        if pd_model is not None:
+            new.pd_model = pd_model
+        if cost_of_funds is not None or "hurdle" in config_changes:
+            new._build_rate_table()
+        return new
+
+    @property
+    def cost_of_funds(self) -> float:
+        return float(self.econ_kwargs["cof"])
+
     # --- model plumbing ---------------------------------------------------------------------------
     @staticmethod
     def _model_parts(pipeline, features) -> dict:

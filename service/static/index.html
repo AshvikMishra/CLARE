@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLARE: Credit Lending Approval and Risk Engine</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>CLARE</h1>
+    <p class="sub">Credit Lending Approval and Risk Engine · a portfolio project on public Lending Club data, not a real lender</p>
+  </div>
+  <nav role="tablist">
+    <button role="tab" class="tab active" data-tab="decide" aria-selected="true">Try a decision</button>
+    <button role="tab" class="tab" data-tab="replay" aria-selected="false">Production replay 2016–18</button>
+    <button role="tab" class="tab" data-tab="about" aria-selected="false">How it works</button>
+  </nav>
+</header>
+
+<main>
+<!-- ============================== DECIDE ============================== -->
+<section id="decide" class="panel active">
+  <div class="grid2">
+    <form id="form" class="card" autocomplete="off">
+      <h2>Application</h2>
+      <label class="row">Start from
+        <select id="example"></select>
+      </label>
+      <div id="full-fields">
+        <div class="fields">
+          <label>FICO (low end of range)<input name="fico_range_low" type="number" min="300" max="850" step="1"></label>
+          <label>Annual income ($)<input name="annual_inc" type="number" min="0" step="1000"></label>
+          <label>Debt-to-income (%)<input name="dti" type="number" min="0" max="999" step="0.1"></label>
+          <label>Loan amount ($)<input name="loan_amnt" type="number" min="500" max="40000" step="500"></label>
+          <label>Revolving utilisation (%)<input name="revol_util" type="number" min="0" max="200" step="0.1"></label>
+          <label>Credit enquiries, last 6 months<input name="inq_last_6mths" type="number" min="0" max="30" step="1"></label>
+          <label>Earliest credit line<input name="earliest_cr_line" type="text" placeholder="Aug-2003"></label>
+          <label>Purpose<select name="purpose"></select></label>
+          <label>Home ownership<select name="home_ownership"></select></label>
+          <label>Employment length<select name="emp_length"></select></label>
+        </div>
+        <details>
+          <summary>All raw application fields (JSON)</summary>
+          <textarea id="json" rows="14" spellcheck="false"></textarea>
+        </details>
+      </div>
+      <div id="shared-fields" hidden>
+        <p class="note">Rejected-applicant route: only the 4 fields Lending Club recorded for rejected applications. Uses the Stage 2 reject-inference PD.</p>
+        <div class="fields">
+          <label>FICO<input name="s_fico" type="number" min="300" max="850"></label>
+          <label>Debt-to-income (%)<input name="s_dti" type="number" min="0" step="0.1"></label>
+          <label>Loan amount ($)<input name="s_loan_amnt" type="number" min="500" step="500"></label>
+          <label>Purpose<select name="s_purpose_group"></select></label>
+        </div>
+      </div>
+      <fieldset class="pricing">
+        <legend>Price</legend>
+        <label class="inline"><input type="radio" name="price" value="engine" checked> Engine's risk-based rate</label>
+        <label class="inline"><input type="radio" name="price" value="given"> At a given rate
+          <input id="given-rate" type="number" min="1" max="40" step="0.01" value="12.39" aria-label="Given rate (%)"> %</label>
+        <label class="inline"><input type="checkbox" id="counteroffer" checked> Offer a smaller loan if declined</label>
+      </fieldset>
+      <button type="submit" class="primary">Decide</button>
+      <p id="form-error" class="error" role="alert" hidden></p>
+    </form>
+
+    <div>
+      <div id="result" class="card" aria-live="polite">
+        <p class="placeholder">Pick an example or edit the fields, then press <b>Decide</b>.</p>
+      </div>
+      <div class="card">
+        <h2>What if the credit score were different?</h2>
+        <p class="note">Same application, FICO varied (everything else held fixed). PD can only fall as FICO rises: the model is monotone by construction.</p>
+        <div class="grid2 tight">
+          <div id="whatif-pd" class="chart small" role="img" aria-label="PD by FICO score"></div>
+          <div id="whatif-rate" class="chart small" role="img" aria-label="Offered rate by FICO score"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================== REPLAY ============================== -->
+<section id="replay" class="panel">
+  <div class="card intro">
+    <h2>Three years of simulated production</h2>
+    <p>Every 36-month loan Lending Club issued in 2016–18 (about 990,000) was run through this service month by month, using only what was known at the time.
+      The engine priced each one; the borrower took the engine's offer only if it was cheaper than Lending Club's. Funding costs followed the 3-year Treasury through the Fed's hiking cycle.
+      Monitoring ran each month, and red flags triggered logged actions.</p>
+  </div>
+  <div id="tiles" class="tiles"></div>
+  <div class="grid2">
+    <div class="card"><h3>Rates: funding cost, engine and Lending Club</h3><div id="c-rates" class="chart" role="img" aria-label="Rates over time"></div></div>
+    <div class="card"><h3>Share of applications approved and won</h3><div id="c-win" class="chart" role="img" aria-label="Approval and win rates"></div></div>
+    <div class="card"><h3>Model check: actual ÷ expected charge-offs at equal age</h3><div id="c-ae" class="chart" role="img" aria-label="Actual over expected"></div>
+      <p class="note">Market = all Lending Club loans 12–18 months on book (tracks the model). Own book = loans the engine won (tracks the portfolio). Band = 95% interval of the market line. Amber outside 0.9–1.1, red outside 0.8–1.25.</p></div>
+    <div class="card"><h3>Population stability (PSI) against 2014</h3><div id="c-psi" class="chart" role="img" aria-label="PSI over time"></div>
+      <p class="note">Below 0.10 stable, 0.10–0.25 some shift, above 0.25 major shift.</p></div>
+  </div>
+  <div class="card"><h3>Winner's curse: do the loans the engine wins default more than it expected?</h3>
+    <div id="c-curse" class="chart" role="img" aria-label="Actual over expected by grade, won and lost"></div>
+    <p class="note" id="curse-note"></p></div>
+  <div class="card"><h3>Monthly monitoring status</h3><div id="status" class="scroll"></div></div>
+  <div class="grid2">
+    <div class="card"><h3>Change log</h3><ol id="changes" class="changes"></ol></div>
+    <div class="card"><h3>Books at the snapshot (Mar 2019)</h3><div id="scorecard" class="scroll"></div>
+      <p class="note">NPV = realised along each loan's actual path to the snapshot plus the expected value of balances still open. 2017–18 vintages are early reads.</p></div>
+  </div>
+</section>
+
+<!-- ============================== ABOUT ============================== -->
+<section id="about" class="panel">
+  <div class="card prose">
+    <h2>How a decision is made</h2>
+    <ol>
+      <li><b>Validate</b> the raw application (every problem listed, never a silent guess).</li>
+      <li><b>Hard rules:</b> FICO ≥ 660, DTI below 40%, $1k–$35k.</li>
+      <li><b>PD:</b> a calibrated, monotone XGBoost model trained on 2007–13 loans (Stage 1); with a known price, a price-aware adjustment (Stage 3); for rejected applicants, a reject-inference uplift (Stage 2).</li>
+      <li><b>Price:</b> the lowest rate whose expected return after funding, servicing and expected losses reaches the hurdle, capped at 25.89%.</li>
+      <li><b>Approve</b> if expected NPV is positive and PD is within the portfolio's ceiling.</li>
+      <li><b>Explain:</b> up to 3 reasons from the features that raised PD most (SHAP), worded for the side the applicant is on; a declined applicant gets an adverse action notice.</li>
+    </ol>
+    <p>API: <a href="/docs">/docs</a> (OpenAPI). Code, results and limitations: <a href="https://github.com/AshvikMishra/CLARE">github.com/AshvikMishra/CLARE</a>.</p>
+    <p id="versions" class="note"></p>
+  </div>
+</section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

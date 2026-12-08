@@ -4,3 +4,4 @@ data/extra_datasets/
 artifacts/
 __pycache__/
 *.pyc
+logs/

@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/AshvikMishra/CLARE/actions/workflows/tests.yml/badge.svg)](https://github.com/AshvikMishra/CLARE/actions/workflows/tests.yml)
 
-An end-to-end consumer credit decision system built on Lending Club data (2007–2015, 36-month loans). For each applicant it estimates the probability of default (PD), prices the loan, decides whether to approve and for how much, and explains every decline. Each stage is backtested against what actually happened to Lending Club's loans.
+An end-to-end consumer credit decision system built on Lending Club data (36-month loans). For each applicant it estimates the probability of default (PD), prices the loan, decides whether to approve and for how much, and explains every decline. It is served as an API with a demo page, and replayed month by month through 2016–18 against a competitor, a rising cost of funds and its own model drift. Each stage is backtested against what actually happened to Lending Club's loans.
 
 ## Results
 
@@ -13,6 +13,8 @@ An end-to-end consumer credit decision system built on Lending Club data (2007�
 | **Approval policy** | **$75.7M vs Lending Club's $67.3M realised NPV (+12.5%)**, with a lower default rate (13.9% vs 14.9%) |
 | **Expansion (2013, expected)** | **+26,824 loans (+34%) and +$17.7M expected NPV** from Lending Club's rejected applicants, at Lending Club's default rate |
 | **Risk and compliance** | 2008-style stress: the book's expected NPV goes from +$122M to −$75M. CECL day-1 reserve 1.00× realised losses on 2014 (the calibration year) and 0.89× on 2015 (out of time). State removed from the model (costs 0.3% of NPV); lowest state approval ratio 0.94 |
+| **Production replay (2016–18)** | **Winner's curse measured:** loans the engine won on price charged off 1.75× the model PD, against 1.11× for loans it lost. Choosing loans at Lending Club's price: **$199.7M vs Lending Club's $143.3M**; undercutting Lending Club: $2.6M. Model drift (A/E 0.97 → 1.33) caught by monitoring and fixed by a recalibrated challenger in Jul 2018 |
+| **Service** | FastAPI with adverse action notices and counteroffers; API = library on 300 raw applications; load-tested: single decision p50 56 ms, p95 78 ms over HTTP on a laptop CPU |
 
 ## How It Works
 
@@ -30,8 +32,9 @@ applicant ─► hard rules ─► PD ─────────────►
 | 3. Expected loss and policy | Per-loan cash-flow NPV: LGD 0.897, prepayment, default timing, 3% cost of funds, 1% servicing fee. Approve if E[NPV] > 0 | +$8.4M vs Lending Club on 2015; robust to PD, LGD and funding stress tests | [stage-3](stage-3/README.md) |
 | 4. Decision engine | `decide(applicant, route)`: PD from the route the caller names (full application or rejected applicant), raw-input validation, risk-based pricing, optional sizing, reason codes, expansion to rejected applicants | Matches Stage 3 on 2015; +34% loans on 2013 rejected applicants | [stage-4](stage-4/README.md) |
 | 5. Stress, CECL, fairness | Recession scenarios from 40 years of Fed loss data, lifetime-loss reserve with roll-forward, fair-lending checks on proxy groups; state removed from the models, direction-aware reason texts, optional downturn overlay | Mild-recession policy would have earned $76.2M (vs $75.7M) at a 12.4% default rate (hindsight, 2015); reserve 1.00× realised on 2014, 0.89× on 2015 | [stage-5](stage-5/README.md) |
+| 6. Service and replay | FastAPI service and demo page; 988,585 decisions replayed month by month through 2016–18 with competition, funding cost, monitoring, a playbook and champion/challenger governance; model card | Winner's curse 1.75× vs 1.11×; Stage 3 policy +$56M over Lending Club; challenger promoted Jul 2018 | [stage-6](stage-6/README.md) |
 
-Each stage's design decisions and deviations are recorded in [docs/](docs/). Likely reviewer questions, with answers and the key figures, are in [docs/defending-CLARE.md](docs/defending-CLARE.md).
+Each stage's design decisions and deviations are recorded in [docs/](docs/). The governance summary is the [model card](docs/model-card.md). Likely reviewer questions, with answers and the key figures, are in [docs/defending-CLARE.md](docs/defending-CLARE.md).
 
 ## Quick Start
 
@@ -55,9 +58,23 @@ engine.decide(X, route="full", rate=12.39, installment=167.0)   # at a given rat
 - `prepare_applications` rejects missing fields, non-numeric or out-of-range values, unknown categories and any term other than 36 months, listing every problem at once.
 - A given rate must be an annual percentage (12.39, not 0.1239), and `decide()` takes one applicant; use `decide_batch()` for many.
 
+## Run the Service
+
+```bash
+pip install -r requirements-serve.txt        # FastAPI, XGBoost (CPU), pandas, SHAP: no dataset needed
+uvicorn service.app:app --port 8000          # demo page http://127.0.0.1:8000, API docs /docs
+```
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/decide -H "Content-Type: application/json" \
+     -d '{"application": {...raw fields...}, "application_date": "2015-07-01", "counteroffer": true}'
+```
+
+The service runs on the 2.6 MB serving bundle in `service/model/`. `GET /v1/examples` returns sample applicants, `GET /v1/schema` the fields and their ranges. Declines come with an illustrative adverse action notice and, if asked, a counteroffer. `render.yaml` deploys it as a free Render web service (no Docker): connect the repository in Render. The free tier sleeps when idle, so the first request can take about a minute.
+
 ## Setup
 
-**Fastest route (no dataset needed):** `pip install -r requirements.lock`, then `python tools/fetch_artifacts.py` downloads the trained models and outputs of all five stages (123 MB, checksum-verified) from the [`artifacts-v1` release](https://github.com/AshvikMishra/CLARE/releases/tag/artifacts-v1). The Quick Start and all 56 tests then work straight away.
+**Fastest route (no dataset needed):** `pip install -r requirements.lock`, then `python tools/fetch_artifacts.py` downloads the trained models and outputs of all six stages (212 MB, checksum-verified) from the [`artifacts-v2` release](https://github.com/AshvikMishra/CLARE/releases/tag/artifacts-v2). The Quick Start and all 82 tests then work straight away.
 
 **Full rebuild from the raw data:**
 
@@ -72,21 +89,26 @@ engine.decide(X, route="full", rate=12.39, installment=167.0)   # at a given rat
    - `stage-3/stage3-policy.ipynb`
    - `stage-4/stage4-decision-engine.ipynb`
    - `stage-5/stage5-risk.ipynb` (downloads public FRED series once)
-5. `python -m pytest tests -q` (56 tests, about 7 seconds) checks the saved artifacts: every stage's acceptance criteria (Stage 1's from its saved metrics), provenance across all stages, engine = Stage 3, single = batch, monotonicity, closed-form economics, input validation and the fixes in [docs/fixes-PRD.md](docs/fixes-PRD.md). On a fresh clone, before the notebooks have run, only the 5 closed-form economics tests run and the rest are skipped.
+   - `stage-6/stage6-replay.ipynb` (about 25 minutes; downloads the 3-year Treasury series once)
+5. `python -m pytest tests -q` (82 tests, about 20 seconds) checks the saved artifacts: every stage's acceptance criteria (Stage 1's from its saved metrics), provenance across all stages, engine = Stage 3, single = batch, API = library, no look-ahead in the replay, monotonicity, closed-form economics, input validation and the fixes in [docs/fixes-PRD.md](docs/fixes-PRD.md). On a fresh clone, before the notebooks have run, only the 18 closed-form tests (economics and replay building blocks) run and the rest are skipped.
 
-Re-running a stage means re-running every later stage: each stage records the versions of the Stage 1 model and the earlier outputs it was built from, and the engine won't load a mix. The Stage 4 and 5 notebooks are generated by `tools/build_nb4.py` and `tools/build_nb5.py`; `tools/run_nb.py` executes a notebook in place.
+Re-running a stage means re-running every later stage: each stage records the versions of the Stage 1 model and the earlier outputs it was built from, and the engine won't load a mix. The Stage 4–6 notebooks are generated by `tools/build_nb4.py`, `tools/build_nb5.py` and `tools/build_nb6.py`; `tools/run_nb.py` executes a notebook in place. After re-running Stages 1–4 or 6, `python tools/export_serving.py` refreshes the serving bundle.
 
 ## Repository Layout
 
 ```
 clare/          package: data, features, calibration, metrics, artifacts, rejects, reject_inference,
                 economics (EAD/EL/NPV), policy (approval rules), engine (decide), reasons (SHAP codes),
-                macro (FRED data), stress, cecl, fairness, schema (raw input validation)
-stage-1..5/     notebook, README and walkthrough per stage
-docs/           PRD per stage: decisions, deviations, acceptance criteria; fixes-PRD for the review fixes
+                macro (FRED data), stress, cecl, fairness, schema (raw input validation),
+                serving (the one decision path), market, performance, monitoring, challenger, replay
+service/        FastAPI app, demo page (static/), decision log, serving bundle (model/, 2.6 MB)
+stage-1..6/     notebook, README and walkthrough per stage
+docs/           PRD per stage: decisions, deviations, acceptance criteria; fixes-PRD; model card; reviewer Q&A
 tests/          pytest suite on the saved artifacts
-tools/          notebook builders for Stages 4-5, a notebook runner, and fetch_artifacts.py
-.github/        CI: economics tests on every push, full suite against the released models
+tools/          notebook builders (Stages 4-6), notebook runner, fetch_artifacts.py, export_serving.py,
+                locustfile.py (load test)
+.github/        CI: closed-form tests on every push, full suite against the released models
+render.yaml     Render deployment of the service
 artifacts/      models and scored data written by the notebooks (gitignored)
 data/           raw Lending Club files (gitignored)
 ```
@@ -111,7 +133,7 @@ Ordered by how much of the result depends on each assumption.
 |---|---|---|---|---|
 | 1 | **Reject uplift k = 1.732** | Measured on pseudo-rejects (the riskiest 30% by Stage 1). Lending Club also rejected for verification, fraud and policy reasons the data doesn't show, so the real gap may be larger. The whole expansion result (+$17.7M) depends on k and can't be checked without reject outcomes | Rejected applicants are approved only if E[NPV] > 0 at k × 1.2 as well, and a PD ceiling keeps the combined book at Lending Club's default rate | Outcomes from a small, capped test-and-learn sample of approved rejects |
 | 2 | **No economic inputs** | The PD reflects 2007–14 conditions. A 2008-style recession takes the 2015 book's E[NPV] from +$122M to −$75M | Stage 5 scenarios; an optional × 1.2 downturn overlay (off by default) | Monitoring realised vs predicted default rates by vintage |
-| 3 | **Adverse selection on risk-based prices** | Stage 1 under-prices loans Lending Club grades F–G and over-prices grade A. Against a better-informed lender the engine wins the borrowers it under-prices | A risk-based PD ceiling set on 2014 so the engine-priced book is no riskier than the Stage 3 book | Realised default rate of engine-priced loans by grade |
+| 3 | **Adverse selection on risk-based prices** | **Measured in Stage 6:** loans won on price against Lending Club charged off 1.75× the model PD (1.11× for loans lost), in every grade; competing on price earned $2.6M against $199.7M for choosing loans at Lending Club's price (2016–18) | PD ceiling; own-book monitoring with an adverse-selection overlay and ceiling playbook (Stage 6) | Price against the market rate rather than from cost |
 | 4 | **Loan sizing is causal only in part** | A smaller loan's lower PD comes from the model; how much is causal is unknown | Sizing is off in the headline; its effect is reported as a range | A randomised amount test |
 | 5 | **Profit model omissions** | Origination fees, capital and operating costs are not modelled | Decisions compared with Lending Club's book under the same assumptions | Full product P&L |
 
@@ -122,7 +144,7 @@ Ordered by how much of the result depends on each assumption.
 - **Narrow data.** One lender, 36-month loans, originations 2007–2015. The training period has no full recession, so the stress scenarios use assumed loss multipliers from Fed data, not loans observed in a downturn.
 - **Fairness is checked on proxies only.** The data has no protected attributes, so fair-lending checks use region, state and other proxy groups. In the 2013 expansion pool, 25 of 39 states have approval ratios below 0.8; after controlling for credit mix they are 0.95–1.08. A real deployment would need a proper disparate-impact review.
 - **Input tolerance.** A supplied installment may be up to 15% above the amortising payment, because some real Lending Club loans are (rates modified after issue). Tighter checks would reject genuine loans.
-- **Research code, not a service.** The engine is a Python library loaded in-process. There is no API, live monitoring or retraining job yet (see Roadmap).
+- **A demo service, not a production system.** The API, decision log and monitoring are real code, but run on one process with no authentication, and the monitoring has only run in the replay. Recalibration is the only model change it supports; there is no retraining job.
 
 ## Roadmap
 
@@ -131,7 +153,8 @@ Ordered by how much of the result depends on each assumption.
 - [x] Stage 3: Expected loss and approval policy
 - [x] Stage 4: Decision engine, sizing and expansion
 - [x] Stage 5: Recession stress, CECL and fair-lending checks
-- [ ] Next: serving project (scoring API, drift job, dashboard, structured logs, p95 latency)
+- [x] Stage 6: Decision service and production replay 2016–18 (competition, funding, monitoring, governance)
+- [ ] Next: price against the market rate; point-in-time economic inputs; re-derive policy cut-offs when the model changes
 
 ## Licence
 

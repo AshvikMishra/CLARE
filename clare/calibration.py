@@ -68,3 +68,40 @@ class CalibratedPD:
     def predict_proba(self, X):
         pd_ = self.predict_pd(X)
         return np.column_stack([1 - pd_, pd_])
+
+
+class RecalibratedPD:
+    """A champion PD model with its calibration adjusted on recent outcomes [S6-13].
+
+    PD' = sigmoid(a + b * logit(PD_base)). The booster and features are the base model's (shared, not
+    copied), so the engine's fast path and reason codes are unchanged; only the PD level and slope move.
+    Ranking is unchanged when b > 0, so AUC is identical. Recalibrations can be stacked (base may itself
+    be a RecalibratedPD).
+    """
+
+    def __init__(self, base, a: float, b: float, label: str = ""):
+        self.base = base
+        self.a, self.b = float(a), float(b)
+        self.label = label
+        self.pipeline = base.pipeline
+        self.features = base.features
+        self.pd_floor = base.pd_floor
+        self.method = "recalibrated"
+
+    def raw_score(self, X):
+        return self.base.raw_score(X)
+
+    def calibrate(self, p):
+        q = 1.0 / (1.0 + np.exp(-(self.a + self.b * _logit(self.base.calibrate(p)))))
+        return np.clip(q, self.pd_floor, 1 - self.pd_floor)
+
+    def predict_pd(self, X):
+        return self.calibrate(self.raw_score(X))
+
+    def predict_proba(self, X):
+        pd_ = self.predict_pd(X)
+        return np.column_stack([1 - pd_, pd_])
+
+    def describe(self) -> dict:
+        chain = self.base.describe() if isinstance(self.base, RecalibratedPD) else {"base": "Stage 1 sigmoid"}
+        return {"label": self.label, "a": self.a, "b": self.b, "on_top_of": chain}

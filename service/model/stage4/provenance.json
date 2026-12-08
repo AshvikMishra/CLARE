@@ -1,0 +1,7 @@
+{
+  "stage1_version": "7ad8bf722faa",
+  "upstream": {
+    "stage2": "866fd75072b3",
+    "stage3": "59695cfffc2b"
+  }
+}

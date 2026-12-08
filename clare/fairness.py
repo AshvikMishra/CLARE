@@ -61,6 +61,25 @@ def adverse_impact(approve, groups: pd.Series, min_n: int = 500) -> pd.DataFrame
     return t.sort_values("air")
 
 
+FICO_BANDS = [0, 680, 700, 720, 750, 800, 900]
+DTI_BANDS = [-np.inf, 10, 15, 20, 25, 30, 35, np.inf]
+
+
+def mix_adjusted_ratio(approve, fico, dti, purpose, groups: pd.Series, min_n: int = 500) -> pd.Series:
+    """Approval rate per group divided by the rate its credit mix predicts (Stage 5's check).
+
+    Each applicant's expected approval is the approval rate of their FICO band x DTI band x purpose cell,
+    over all groups. A ratio near 1 means the group's raw gap comes from its applicants' credit profiles.
+    """
+    t = pd.DataFrame({"a": np.asarray(approve, bool), "g": np.asarray(groups),
+                      "fb": pd.cut(np.asarray(fico, float), FICO_BANDS, right=False),
+                      "db": pd.cut(np.asarray(dti, float), DTI_BANDS, right=False), "pg": np.asarray(purpose)})
+    t["expected"] = t.groupby(["fb", "db", "pg"], observed=True)["a"].transform("mean")
+    g = t.groupby("g").agg(n=("a", "size"), approval=("a", "mean"), expected=("expected", "mean"))
+    g = g[g["n"] >= min_n]
+    return (g["approval"] / g["expected"]).rename("mix_adjusted_ratio")
+
+
 def calibration_by_group(pd_, y, groups: pd.Series, min_n: int = 500) -> pd.DataFrame:
     """Mean PD vs default rate per group. gap > 0 = over-predicted (group penalised)."""
     t = pd.DataFrame({"g": groups.to_numpy(), "pd": np.asarray(pd_, float), "y": np.asarray(y, float)}).dropna()

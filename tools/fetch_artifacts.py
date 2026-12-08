@@ -1,4 +1,4 @@
-"""Download the trained models and outputs of Stages 1-5 instead of re-running the notebooks.
+"""Download the trained models and outputs of Stages 1-6 instead of re-running the notebooks.
 
     python tools/fetch_artifacts.py            # writes artifacts/ at the repo root
 
@@ -13,8 +13,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-URL = "https://github.com/AshvikMishra/CLARE/releases/download/artifacts-v1/clare-artifacts.zip"
-SHA256 = "5a9e249e40eee0618f3ad3783e30eadc6b327ff104f3ecca1a694a7fb29316a3"
+URL = "https://github.com/AshvikMishra/CLARE/releases/download/artifacts-v2/clare-artifacts.zip"
+SHA256 = "2378c68fe59e325af6330995a5c8c82ca6e16a03d746aa66add8a041a08c0022"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 

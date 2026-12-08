@@ -16,6 +16,9 @@ Questions a reviewer, interviewer or credit-risk practitioner is likely to ask, 
 | Severe recession | PD × 2.02, LGD +5 pts: 2015 book E[NPV] +$122M → −$75M | Stage 5 |
 | CECL reserve ÷ realised loss | 2014 1.00 (calibration year), 2015 0.89, 2008 0.67 | Stage 5 |
 | Fairness | No 2015 proxy group below 0.8; expansion: 25 of 39 states below 0.8 raw, 0.95–1.08 after credit mix | Stage 5 |
+| Winner's curse (2016–18) | Loans won on price: A/E 1.75 vs 1.11 for loans lost; won priced 12.4% where Lending Club charged 15.2% | Stage 6 |
+| Production replay value (2016–18) | Stage 3 policy at Lending Club's price $199.7M vs Lending Club's book $143.3M; engine competing on price $2.6M | Stage 6 |
+| Model drift | Market A/E 0.97 (early 2016) → 1.33 (2018); challenger promoted Jul 2018 at 1.00 | Stage 6 |
 
 ## The Whole Project
 
@@ -160,6 +163,38 @@ That is an argument a compliance review would have to accept, not a pass. Removi
 **Q: Why is the downturn overlay off by default?**
 The × 1.2 comes from pre-2015 evidence (2007–08 loans defaulted 1.21× the prediction), and on 2015 it would have earned $77.4M at a 12.9% default rate. Switching it on because 2015 shows it helped would be choosing a setting with hindsight. It's a management lever, documented and available.
 
+## Stage 6: Decision Service and Production Replay
+
+**Q: What does the replay actually do?**
+It runs every 36-month loan Lending Club issued in 2016–18 (988,585) through the API's code path, one month at a time, using only what was known that month. Each month it prices the loans, competes with Lending Club's rate, updates the cost of funds from the 3-year Treasury, rebuilds every earlier loan's state as of that month, runs the monitoring checks, and acts on red flags. Outcomes come from the March 2019 snapshot.
+
+**Q: How do you know there's no look-ahead?**
+A loan's state at month m uses only dates up to m: paid off if the last payment is on or before m, charged off only once last payment + 5 months has passed. A test cuts the records at m (no final statuses or later payments) and checks the rebuilt state matches. Challengers are fitted on loans issued 24–12 months before they are fitted, and tested only on loans issued after their fit window.
+
+**Q: What is the winner's curse result?**
+Where the engine's price was below Lending Club's, it won the loan. Lending Club made every loan, so outcomes exist for won and lost loans alike. Won loans charged off 1.75× the model PD; lost loans 1.11×. It holds in every grade. The engine priced won loans at 12.4% where Lending Club charged 15.2%. Lending Club's grade and rate carry information the model deliberately leaves out, and where the two disagreed most Lending Club was usually right.
+
+**Q: So is the model bad?**
+It ranks as well as it did on 2015 (AUC 0.67–0.69 on 2016–17 holdouts). What it can't do is beat a lender that sees more. Using it to choose among loans at Lending Club's price added $56M over Lending Club's own book in 2016–18. Using it to undercut Lending Club made $2.6M. That is the main lesson of the stage.
+
+**Q: Why two kinds of actual vs expected?**
+The market view (every Lending Club loan, scored by the model) tracks the model; the own-book view (only loans the engine won) tracks the portfolio. In 2016 the market view was about 1.0 while the own book ran at 2×. The gap between them is selection, not model drift, and recalibration can't fix it. The overlay uses that split: decision PD × own-book A/E ÷ market A/E.
+
+**Q: Why did it take until Jul 2018 to fix the drift?**
+The promotion rule requires the challenger's 95% interval to include 1. The Jul 2017 and Jan 2018 challengers were clearly better (1.16 and 1.13 vs the champion's 1.25 and 1.35) but not yet at 1, so they were rejected. With a rule that promotes the better model when the champion is clearly off, the fix comes in Jul 2017 and the market check is red for 1 month instead of 13. I kept the strict rule as the headline because it was chosen before the replay, and report the other as a sensitivity.
+
+**Q: The fairness check nearly blocked the right model. Isn't that a problem?**
+At a 0.16 PD ceiling, a recalibration that raises PDs by about 30% pushed five small states below 0.8 on raw approval ratios. The model has no state input; after credit mix (FICO × DTI × purpose, the Stage 5 method) the ratios are fine. So the check is now raw, then credit mix, as the monitoring plan specified, both at reviews and in every month the monitor goes red (13 months, all explained by credit mix). A real lender would also run a less-discriminatory-alternative search.
+
+**Q: How are books valued when most 2018 loans are still open?**
+Realised cash flows to the snapshot, plus the expected value of each open balance from the Stage 3 economics on the remaining balance and term. The headline scales the remaining PD by each book's own actual ÷ expected by grade, because every book ran above its PD. At the booked PD the ranking is the same (Stage 3 policy $242M, Lending Club $204M, engine $8.5M).
+
+**Q: Is the service real?**
+It's a FastAPI app with typed requests, 422s that list every problem, request IDs, a Parquet decision log queried with DuckDB, rate limiting, an adverse action notice and a counteroffer. It runs on 2.6 MB of model files and is described by `render.yaml` for Render. It serves the original Stage 1 model; the replay's recalibrated champion is saved separately, because the Stage 1–5 results are built on the original.
+
+**Q: What did building the API catch?**
+A missing category sent as JSON null wasn't imputed like NaN, which changed 1 in 300 test PDs for single requests. Stage 1–5 results used DataFrames and were unaffected. It's fixed, with a regression test, and the notebook now checks all 300 single requests against the library.
+
 ## Hard Questions
 
 **Q: Would you lend real money with this?**
@@ -167,13 +202,14 @@ Not as it is. It needs:
 - data from the lender's own applicants and a period that includes a downturn;
 - outcomes from a capped test-and-learn sample of approved rejects;
 - a proper disparate-impact review with protected-attribute data, or a regulator-accepted proxy method;
-- a serving layer with monitoring.
+- a pricing strategy that doesn't undercut a better-informed lender (Stage 6).
 
 **Q: What would you do next?**
-- The serving layer: an API around `decide()`, drift monitoring on PD and inputs, the fairness monitoring listed in Stage 5, and logging of every decision with its model versions.
-- On the modelling side: recalibrate on the latest full year before each release, and replace the uniform recession multiplier with one that hits riskier grades harder.
+- Price against the market rather than from cost: use the competitor's rate as an input to the offer, so the engine only undercuts where its information is better.
+- Add point-in-time economic inputs, so recessions and the 2017–18 drift are partly in the model rather than handled by recalibration.
+- A promotion rule that takes the better of two imperfect models with a fast follow-up review, and calibration monitoring by state and zip as Stage 5 listed.
 
 **Q: Why should I trust any of the numbers?**
 - Each stage saves acceptance checks, and all of them pass.
-- 56 tests run in CI against the published models, including single-call = batch, monotonicity, closed-form economics checks, and that the engine reproduces Stage 3's decisions on 2015.
+- 82 tests run in CI against the published models, including single-call = batch, API = library, no look-ahead in the replay, monotonicity, closed-form economics checks, and that the engine reproduces Stage 3's decisions on 2015.
 - A full re-run from raw data reproduces every metric exactly.
