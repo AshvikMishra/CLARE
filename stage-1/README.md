@@ -15,9 +15,12 @@ $$
 | **XGBoost + sigmoid calibration (selected)** | **0.684** | **0.265** | **0.120** | **0.011** | **0.012** | **13.8% vs 14.9%** |
 
 - **Rank ordering:** the riskiest decile defaults at 31.5% and the safest at 3.2%; the riskiest 30% of loans capture 51% of defaults. The score's IV is 0.46, stable at 0.38–0.47 across all 12 months of 2015.
-- **Calibration by decile:** in every decile, predicted PD is within 2 points of the actual default rate (e.g. decile 1: 31.2% predicted vs 31.5% actual).
+- **Calibration by decile:** in every decile, predicted PD is within 2.1 points of the actual default rate (e.g. decile 1: 31.2% predicted vs 31.5% actual). Deciles 2–6 all under-predict, by 1.4–2.1 points: the level gap below.
+- **Calibration by Lending Club grade** (not a model input) is compressed: grade A 7.3% predicted vs 5.4% actual, grade E 24.8% vs 32.8%, grade F 28.7% vs 42.4%. Lending Club's grade carries information the model doesn't have; Stage 3's price-aware PD uses it where the price is known, and Stage 6 measures what it costs when competing on price.
+- **Against Lending Club's own price:** Lending Club's interest rate, used as a risk score on the same 2015 loans, has AUC 0.678. The model reaches 0.684 (95% CI 0.681–0.686) without grade or rate.
+- **Brier in context:** predicting the 2015 base rate for every loan gives Brier 0.127, so 0.120 is a 5.3% improvement. Most of the Brier score is irreducible noise; the ranking (AUC/KS) is where the model earns its keep.
 - **PD range:** 0.4%–83.6%. No loan is predicted certain to repay or default.
-- **Stability:** monthly score PSI against training is 0.01–0.03, well inside the "stable" band (< 0.10).
+- **Stability:** monthly score PSI against training is 0.01–0.03, well inside the "stable" band (< 0.10). Input CSI over 2015 is stable (0.01–0.08) for four of the top five SHAP features. The fifth, `acc_open_past_24mths`, is red (1.64), entirely from missingness: it was not collected for 2007–2011 loans (20% of training) and is always present in 2015. With missing values left out its CSI is 0.06. That is a change in data collection, not in applicants, and it is why Stage 6 monitors against 2014.
 - **Monotonic constraints** cost 0.0006 validation AUC. They remove 1,427 cases in a loan-amount sweep where PD fell as the amount rose (0 remain).
 - The Logistic Regression benchmark uses `class_weight="balanced"`, so its probabilities are deliberately not calibrated. It is a ranking benchmark only.
 
@@ -81,7 +84,7 @@ Selection is **governance-first**: a column is a model input only if it is known
 
   | Feature | Constraint | Reason |
   |---|---|---|
-  | `loan_amnt` | PD ↑ | Stage 5 searches over loan amount; a bigger loan must never look safer |
+  | `loan_amnt` | PD ↑ | The Stage 4 engine can search over loan amount (optional sizing); a bigger loan must never look safer |
   | `effective_dti_capped` | PD ↑ | Standard underwriting relationship |
   | `fico_range_low`, `fico_range_high` | PD ↓ | FICO is built to rank-order risk |
   | `revol_util` | **Unconstrained** | Risk is U-shaped near 0% utilisation (thin or inactive files) |
@@ -91,7 +94,7 @@ Selection is **governance-first**: a column is a model input only if it is known
   2. **Choose:** sigmoid is preferred.
      - It has 2 parameters, so it is hard to overfit and easy to explain.
      - It never outputs exactly 0 or 1.
-     - It keeps PD smooth, which Stage 5's loan-size search needs.
+     - It keeps PD smooth, which Stage 4's loan-size search needs.
      - An alternative replaces it only if it beats sigmoid's decile ECE by more than 0.005. Isotonic was no better (0.0068 vs 0.0067), so **sigmoid was selected**.
      - Isotonic, which this rule rejected, can give loans a PD of exactly 0 (zero expected loss); in an earlier run it did so for 627 test loans.
   3. **Refit:** the sigmoid calibrator is refitted on all of 2014, the most recent data before the test set. This raised the 2015 mean PD from 13.6% to 13.8% (actual 14.9%).
@@ -102,7 +105,7 @@ Selection is **governance-first**: a column is a model input only if it is known
 - **Conceptual soundness:** the top SHAP drivers are FICO, income, loan amount, accounts opened in the past 24 months, DTI, recent bankcard and inquiry activity, and revolving utilisation. Each is an established credit-risk driver with the expected direction.
 - **Discrimination vs calibration:** reported separately (AUC/KS/IV/deciles vs ECE/Brier/mean PD).
 - **Out-of-time discipline:** three time-ordered partitions; the test set is touched only at the end.
-- **Ongoing monitoring:** monthly score PSI, CSI on the top 5 numeric SHAP features, and monthly IV. Recalibration trigger: PSI > 0.25.
+- **Ongoing monitoring:** monthly score PSI, CSI on the top 5 numeric SHAP features, and monthly IV. Bins are training deciles with open outer edges and a separate bin for missing values, so out-of-range values and changes in missingness count as drift (`clare.metrics.psi`, the same function Stage 6 uses; an earlier version dropped both). Recalibration trigger: PSI > 0.25.
 
 ## Limitations
 
@@ -128,4 +131,4 @@ Selection is **governance-first**: a column is a model input only if it is known
 
 1. Install the dependencies: `pip install -r requirements.txt` (from the repo root).
 2. Place the data as described in the root README.
-3. Run `test-stage-1.ipynb` top to bottom (about 3 minutes on a laptop GPU). The notebook imports shared logic from the repo-root `clare/` package. Set `CLARE_DEVICE=cpu` to force CPU.
+3. Run `stage1-pd-model.ipynb` top to bottom (about 3 minutes on a laptop GPU). The notebook imports shared logic from the repo-root `clare/` package. Set `CLARE_DEVICE=cpu` to force CPU.

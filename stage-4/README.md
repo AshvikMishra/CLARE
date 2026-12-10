@@ -15,7 +15,7 @@ Design and decisions: [docs/stage4-decision-engine-PRD.md](../docs/stage4-decisi
 | 2013 expansion (expected) | **+26,824 loans (+34.2%) and +$17.7M expected NPV ($12.6M if reject PDs are 20% higher)**. The combined book's default rate stays at Lending Club's 12.4% |
 | Loan sizing (2015) | Can only be bounded: **−$2.3M to +$12.8M** vs the headline. Off in the headline |
 | Risk-based pricing (2014) | Under a PD ceiling of **0.29** [F-03], the engine-priced 2014 book approves 95.5% at a 12.9% default rate, no riskier than the Stage 3 book it replaces (99.5% at 13.6% without the ceiling) |
-| Serving | About 25 ms per `decide()` call, matching `decide_batch()`. Raw applications are validated and engineered by `clare.schema` [F-02]; the engine refuses to load artifacts built from a different Stage 1 model [F-04] |
+| Serving | About 25 ms per in-process `decide()` call (p50 56 ms over HTTP, Stage 6), matching `decide_batch()`. Raw applications are validated and engineered by `clare.schema` [F-02]; the engine refuses to load artifacts built from a different Stage 1 model [F-04] |
 
 ## How the Engine Decides
 

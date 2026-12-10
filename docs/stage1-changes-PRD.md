@@ -61,7 +61,7 @@ Not directly comparable: "before" included 60-month loans in training and leaked
 ## Follow-ups (done)
 
 **S1-16 — Sigmoid calibration + PD floor**
-- Problem: isotonic gave 627 test loans a PD of exactly 0 (zero expected loss) and 35 a PD ≥ 0.99. Its step function also creates flat regions and jumps in PD, which Stage 5's loan-size search would chase.
+- Problem: isotonic gave 627 test loans a PD of exactly 0 (zero expected loss) and 35 a PD ≥ 0.99. Its step function also creates flat regions and jumps in PD, which the loan-size search (then planned for Stage 5, now in the Stage 4 engine) would chase.
 - Done:
   - Sigmoid is now the preferred method. An alternative replaces it only if it beats sigmoid's H2 decile ECE by more than 0.005; isotonic beat it by 0.0005, so sigmoid was kept.
   - PDs are floored at 0.05% (Basel III retail minimum).
@@ -74,7 +74,7 @@ Not directly comparable: "before" included 60-month loans in training and leaked
 
 **S1-18 — Decile ECE**
 - Done: `ece_decile` (10 equal-count bins) is added to every metric table and is the selection criterion. The 6-bin ECE is still reported.
-- Result: test decile ECE 0.0105. Every decile's mean PD is within 2 points of its actual default rate.
+- Result: test decile ECE 0.0105. Every decile's mean PD is within 2 points of its actual default rate. (After S1-19 removed `addr_state`: decile ECE 0.0111, every decile within 2.1 points, deciles 2–6 under-predicting by 1.4–2.1 points.)
 
 ## After Stage 5 (done)
 

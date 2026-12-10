@@ -2,13 +2,13 @@
 
 Dec 6, 2026 · @Ashvik Mishra
 
-> **Update, Dec 7, 2026 (after Stage 5) [S1-19].** `addr_state` is no longer a feature: geography is a redlining proxy, and Stage 5 showed removing it costs AUC 0.0005 and $0.2M (0.3%) of 2015 realised NPV while raising the lowest state approval ratio from 0.84 to 0.94. It stays in the scored data for fair-lending monitoring. This walkthrough describes the model as first built (68 features). The current model has **67 features (62 numeric, 5 categorical)**. Its 2015 test metrics: AUC 0.6838 (was 0.6845), KS 0.2647, Brier 0.1200, decile ECE 0.0111 (was 0.0105), mean PD 13.8% vs 14.9% actual (−7.1% on expected loss), score IV 0.456, PD range 0.40%–83.6%. Current figures are in [README.md](README.md).
+> **Updated Dec 11, 2026.** Every figure below is from the current model and the latest notebook run: **67 features (62 numeric, 5 categorical)**, with `addr_state` removed after Stage 5 [S1-19] (geography is a redlining proxy; removing it cost AUC 0.0005 and $0.2M (0.3%) of 2015 realised NPV, and raised the lowest state approval ratio from 0.84 to 0.94). The first build had 68 features and slightly different numbers (test AUC 0.6845, decile ECE 0.0105); those appear only where the decision log records them. The PSI/CSI section uses the corrected stability index, which counts missing and out-of-range values.
 
 ## The big picture
 
-Stage 1 builds a **Probability of Default (PD) model**. It takes what a lender knows about an applicant on the day they apply and outputs the chance the loan will end in charge-off. On the locked 2015 test year the final model scores AUC 0.685, and its average predicted PD is 13.9% against an actual 14.9%.
+Stage 1 builds a **Probability of Default (PD) model**. It takes what a lender knows about an applicant on the day they apply and outputs the chance the loan will end in charge-off. On the locked 2015 test year the final model scores AUC 0.684, slightly above Lending Club's own interest rate used as a risk score (0.678), and its average predicted PD is 13.8% against an actual 14.9%.
 
-The data is Lending Club's public loan book: 2.26 million loans issued 2007–2018. After cleaning, 618,584 matured 36-month loans remain, described by 68 features.
+The data is Lending Club's public loan book: 2.26 million loans issued 2007–2018. After cleaning, 618,584 matured 36-month loans remain, described by 67 features.
 
 ### Four design rules
 
@@ -23,10 +23,10 @@ Stage 1 produces the PD model and a file of every loan with its PD. Later stages
 
 | Stage | Uses from Stage 1 |
 | --- | --- |
-| Stage 2: reject inference | The PD model and shared fields (`zip_code`, `title`) to estimate how rejected applicants would have performed |
+| Stage 2: reject inference | Shared fields (FICO range, `dti`, `loan_amnt`, `purpose`) to build the rejected-applicant model, and Stage 1 PD to pick pseudo-rejects |
 | Stage 3: loss given default | Recoveries and payment fields carried in the scored file |
 | Stages 3–4: pricing | `int_rate`, `grade` carried in the scored file |
-| Stage 5: loan-size optimisation | The PD model, which must be monotonic in `loan_amnt` |
+| Stage 4: decision engine (optional loan sizing) | The PD model, which must be monotonic in `loan_amnt` |
 
 ## Finance primer
 
@@ -108,12 +108,12 @@ The task is **binary classification with probability output**: for each loan, pr
 | --- | --- | --- |
 | EDA, exploratory data analysis | A first look at the raw data: types, missing values, distributions, oddities. | Section 0 uses it to find leakage fields, identifiers and constant columns. It never looks at the target. |
 | Target / label | The value being predicted. | `default_flag`: 1 = Charged Off, 0 = Fully Paid. |
-| Feature | An input column. | 68 features after the audit. |
+| Feature | An input column. | 67 features after the audit. |
 | Leakage | A feature that contains information from after the prediction moment. It makes test scores look great and fails in production. | Payment totals, recoveries, hardship and settlement fields are all dropped for this reason. |
 | Cardinality | Number of distinct values in a column. | High-cardinality text (`emp_title` has about 513,000 values, `title` about 63,000, `desc` about 124,000) is dropped: too sparse to learn from and full of typos. Identifiers (`id`, `url`) are unique per row and carry no pattern. |
 | Imputation | Filling missing values. | Median fill for logistic regression, most-frequent fill for categoricals, deliberate risky fills for FICO and utilisation. |
 | Missing indicator | A 0/1 column marking where a value was missing. | Added for logistic regression and for FICO and `revol_util`, so "missing" can carry its own signal. |
-| One-hot encoding | Turning a category into 0/1 columns, one per value. | Applied to the 6 categorical features, such as `purpose` and `home_ownership`. |
+| One-hot encoding | Turning a category into 0/1 columns, one per value. | Applied to the 5 categorical features, such as `purpose` and `home_ownership`. |
 | Standard scaling | Rescaling a number to mean 0, standard deviation 1. | Logistic regression only. Tree models do not need it. |
 | Pipeline / ColumnTransformer | scikit-learn objects that chain preprocessing and model, and apply different steps to different columns. | Preprocessing is fitted on training rows only, so no test information leaks in. |
 
@@ -166,12 +166,12 @@ XGBoost settings used:
 
 | Metric | What it measures | How to read it | Stage 1 test value |
 | --- | --- | --- | --- |
-| ROC AUC | Ranking. The chance that a random defaulter gets a higher score than a random non-defaulter. | 0.5 = coin flip, 1.0 = perfect. 0.65–0.72 is typical for application-only consumer credit. | 0.685 |
+| ROC AUC | Ranking. The chance that a random defaulter gets a higher score than a random non-defaulter. | 0.5 = coin flip, 1.0 = perfect. 0.65–0.72 is typical for application-only consumer credit. Lending Club's interest rate scores 0.678 on the same loans. | 0.684 |
 | ROC curve | True positive rate against false positive rate as the cut-off moves. | Further from the diagonal is better. | Plotted |
 | KS statistic | Largest gap between the cumulative score distributions of defaulters and non-defaulters. | A credit-industry ranking metric. 0.2–0.3 is reasonable for this kind of data. | 0.265 |
 | Brier score | Mean squared error of the probabilities. Rewards both ranking and calibration. | Lower is better. Predicting the base rate for everyone gives about 0.127 here. | 0.120 |
 | ECE, expected calibration error | Group loans into bins by PD, take the gap between actual and predicted default rate in each bin, average weighted by bin size. | Lower is better. Under 0.03 is treated as usable. | — |
-| Decile ECE | ECE with 10 equal-count bins. Stricter than equal-width bins, where most loans fall into 2–3 bins and errors can hide. | The main calibration metric here. | 0.0105 |
+| Decile ECE | ECE with 10 equal-count bins. Stricter than equal-width bins, where most loans fall into 2–3 bins and errors can hide. | The main calibration metric here. | 0.0111 |
 | Average precision | Area under the precision-recall curve. Focuses on how well the riskiest-ranked loans are actually defaulters. | Compare with the base rate (0.149). | about 0.26 |
 
 ### Feature evidence and explainability terms
@@ -181,26 +181,26 @@ XGBoost settings used:
 | WOE, weight of evidence | For one bin of a feature: ln(share of all good loans in the bin / share of all bad loans in the bin). | Positive = safer than average, negative = riskier, 0 = average. |
 | IV, information value | Sum over bins of (share of goods − share of bads) × WOE. One number for how well a feature separates good from bad loans. | Under 0.02 not predictive, 0.02–0.1 weak, 0.1–0.3 medium, 0.3–0.5 strong, over 0.5 suspicious for a single raw feature (check for leakage). |
 | SHAP | A method that splits each prediction into contributions from each feature, based on game theory. Averaging the absolute contributions ranks features by importance. | Used to check that the top drivers make economic sense. |
-| PSI, population stability index | Compares the distribution of the model score now with its distribution in training, bin by bin. | Under 0.10 stable, 0.10–0.25 moderate shift, over 0.25 significant shift. |
+| PSI, population stability index | Compares the distribution of the model score now with its distribution in training, bin by bin (training deciles, open outer edges, missing values in their own bin). | Under 0.10 stable, 0.10–0.25 moderate shift, over 0.25 significant shift. |
 | CSI, characteristic stability index | The same calculation applied to one input feature instead of the score. | Same bands as PSI. Shows which input is drifting. |
 
 ## Code map
 
-Reusable logic lives in the `clare/` package. The notebook `stage-1/test-stage-1.ipynb` calls it in order and explains each step.
+Reusable logic lives in the `clare/` package. The notebook `stage-1/stage1-pd-model.ipynb` calls it in order and explains each step.
 
 | Module | What it holds | Key functions and constants |
 | --- | --- | --- |
-| `clare/config.py` | Paths, split years, thresholds, device detection | `TERM_MONTHS = 36`; `TRAIN_YEARS = 2007–2013`; `VAL_YEAR = 2014`; `TEST_YEAR = 2015`; `CAL_SELECT_START_MONTH = 7`; `CALIBRATION_PREFERRED = "sigmoid"`; `CALIBRATION_MATERIALITY = 0.005`; `MAX_TRAIN_MISSING = 0.95`; `get_xgb_device()` |
+| `clare/config.py` | Paths, split years, thresholds, shared XGBoost settings, device detection | `XGB_PARAMS`; `TERM_MONTHS = 36`; `TRAIN_YEARS = 2007–2013`; `VAL_YEAR = 2014`; `TEST_YEAR = 2015`; `CAL_SELECT_START_MONTH = 7`; `CALIBRATION_PREFERRED = "sigmoid"`; `CALIBRATION_MATERIALITY = 0.005`; `MAX_TRAIN_MISSING = 0.95`; `get_xgb_device()` |
 | `clare/data.py` | Loading, target, scope, split | `load_accepted()`; `build_target()` labels loans and applies the term and maturity filters; `temporal_split()` splits by year and checks each part has both classes |
 | `clare/features.py` | Feature engineering and the leakage audit | `engineer_features()`; `audit_features()`; `drop_sparse_in_train()`; the rule tables `EXPLICIT_DROP`, `TOKEN_DROP`, `KEEP_OVERRIDE`; `MONOTONE_CONSTRAINTS`; `PASSTHROUGH_COLS`; `safe_onehot_name()` |
 | `clare/calibration.py` | Calibrated PD wrapper | `CalibratedPD` with `.fit()`, `.predict_pd()`, `.predict_proba()`; `METHODS = (raw, sigmoid, isotonic)`; `PD_FLOOR = 0.0005` |
-| `clare/metrics.py` | All evaluation and monitoring metrics | `metric_row()`; `ks_statistic()`; `expected_calibration_error()`; `ece_decile()`; `feature_iv()`; `woe_iv_from_score()`; `feature_screening_table()`; `missing_by_year()`; `psi_or_csi()` |
+| `clare/metrics.py` | All evaluation and monitoring metrics | `metric_row()`; `ks_statistic()`; `expected_calibration_error()`; `ece_decile()`; `feature_iv()`; `woe_iv_from_score()`; `feature_screening_table()`; `missing_by_year()`; `psi()` (shared with Stage 6 monitoring) |
 | `clare/artifacts.py` | Saving and loading outputs | `save_stage1_artifacts()`; `load_pd_model()`; `load_scored_loans()`; `load_json()` |
 
 ### How the pieces connect
 
 - `get_xgb_device()` checks whether XGBoost was built with CUDA, then trains a 1-tree model on 20 random rows as a smoke test. Success returns `"cuda"`, anything else `"cpu"`. The `CLARE_DEVICE` environment variable overrides it.
-- `CalibratedPD` holds an already-trained pipeline plus a small calibrator. `.fit()` trains only the calibrator. `.predict_pd()` selects the 68 features itself, so callers can pass a frame with extra columns.
+- `CalibratedPD` holds an already-trained pipeline plus a small calibrator. `.fit()` trains only the calibrator. `.predict_pd()` selects the 67 features itself, so callers can pass a frame with extra columns.
 - `safe_onehot_name()` turns one-hot names like `emp_length_< 1 year` into `emp_length_lt 1 year`, because XGBoost rejects `<`, `[` and `]` in feature names. It is a named function rather than a lambda so the fitted pipeline can be saved with joblib.
 - The tags in comments, such as `[S1-03]`, point to decisions recorded in `docs/stage1-changes-PRD.md`.
 
@@ -280,7 +280,7 @@ The maturity filter guards against right-censoring: without it, recent vintages 
 6. Engineered features → kept.
 7. Everything else → kept as "available at origination".
 
-Result: **165 columns audited, 82 kept**. The cell also prints the evidence for S1-10: loans with a `payment_plan_start_date` default at **48.6% versus 13.8%** without one.
+Result: **165 columns audited, 81 kept**. The cell also prints the evidence for S1-10: loans with a `payment_plan_start_date` default at **48.6% versus 13.8%** without one.
 
 ### Cells 8–9: missingness by vintage
 
@@ -298,7 +298,7 @@ Result: **165 columns audited, 82 kept**. The cell also prints the evidence for 
 | Calibrator comparison: score | Jul–Dec 2014 | 90,615 | 14.1% |
 | Test (vault) | 2015 | 283,026 | 14.9% |
 
-`drop_sparse_in_train()` then drops features more than 95% missing **in training years only**. 14 fields go, all introduced around late 2015 (`all_util`, `il_util`, `inq_fi`, `inq_last_12m`, `max_bal_bc`, `mths_since_rcnt_il`, `open_acc_6m`, `open_act_il`, `open_il_12m`, `open_il_24m`, `open_rv_12m`, `open_rv_24m`, `total_bal_il`, `total_cu_tl`). **68 final features.**
+`drop_sparse_in_train()` then drops features more than 95% missing **in training years only**. 14 fields go, all introduced around late 2015 (`all_util`, `il_util`, `inq_fi`, `inq_last_12m`, `max_bal_bc`, `mths_since_rcnt_il`, `open_acc_6m`, `open_act_il`, `open_il_12m`, `open_il_24m`, `open_rv_12m`, `open_rv_24m`, `total_bal_il`, `total_cu_tl`). **67 final features.**
 
 The default rate climbs every period, from 12.4% to 14.9%. That drift explains the small under-prediction in Section 9.
 
@@ -306,7 +306,7 @@ The default rate climbs every period, from 12.4% to 14.9%. That drift explains t
 
 `feature_screening_table()` computes missing rate, distinct values, IV and the default rate when missing, on training data only. Numeric features are cut into 10 quantile bins with missing values in their own bin; categoricals keep their top 30 values. WOE uses +0.5 smoothing so empty bins do not produce log(0).
 
-Result: 2 medium (the two FICO bounds), 21 weak, 45 not predictive, **none above 0.5**. A single feature above 0.5 would suggest leakage.
+Result: 2 medium (the two FICO bounds), 21 weak, 44 not predictive, **none above 0.5**. A single feature above 0.5 would suggest leakage.
 
 The table is evidence, not a filter. Every origination-safe feature stays and XGBoost weighs them. A feature with low IV alone can still matter through interactions: `loan_amnt` has IV 0.006 but is the third most important feature by SHAP, because a $30,000 loan means different things at $40,000 and $200,000 of income.
 
@@ -317,7 +317,7 @@ The table is evidence, not a filter. Every origination-safe feature stays and XG
 | XGBoost | Passed through with missing values intact | Most-frequent fill, then one-hot |
 | Logistic regression | Median fill plus a missing-indicator column, then standard scaling | Most-frequent fill, then one-hot |
 
-`.set_output(transform="pandas")` keeps readable column names so constraints and SHAP can refer to features by name. There are 62 numeric and 6 categorical features (`addr_state`, `application_type`, `emp_length`, `home_ownership`, `purpose`, `verification_status`).
+`.set_output(transform="pandas")` keeps readable column names so constraints and SHAP can refer to features by name. There are 62 numeric and 5 categorical features (`application_type`, `emp_length`, `home_ownership`, `purpose`, `verification_status`).
 
 Monotonic constraints (S1-03): `loan_amnt +1`, `effective_dti_capped +1`, `fico_range_low -1`, `fico_range_high -1`. `revol_util` is left free on purpose: risk is U-shaped near 0% utilisation.
 
@@ -331,33 +331,34 @@ Three models are trained on 2007–2013:
 
 XGBoost gets no `scale_pos_weight` (S1-06). Reweighting inflates probabilities and calibration would have to undo it; ranking does not need it.
 
-- **Walk-forward CV** on training years (5 folds): AUC **0.669 ± 0.011**, rising from 0.654 to 0.680 as each fold has more history.
-- **Cost of constraints:** validation AUC 0.6814 without, 0.6810 with, a cost of **0.0004**. That is inside the 0.005 tolerance, so the constrained model is used.
+- The XGBoost settings are imported from `clare/config.py` (`XGB_PARAMS`, shared with Stage 2), not redefined in the notebook.
+- **Walk-forward CV** on training years (5 folds): AUC **0.667 ± 0.011**, rising from 0.654 to 0.678 as each fold has more history.
+- **Cost of constraints:** validation AUC 0.6806 without, 0.6801 with, a cost of **0.0006**. That is inside the 0.005 tolerance, so the constrained model is used.
 
 ### Cells 18–19: monotonicity check
 
 The cell takes 1,000 validation applicants, sets each one's `loan_amnt` to 15 values from $1,000 to $35,000, and counts every step where PD falls as the amount rises.
 
 - Constrained model: **0 decreases in 14,000 steps**.
-- Unconstrained model: **1,162 decreases**.
+- Unconstrained model: **1,427 decreases**.
 
-Stage 5 searches for the best loan size. A model where lending more looks safer would push it toward oversized loans.
+The Stage 4 engine can search for the best loan size (optional sizing). A model where lending more looks safer would push it toward oversized loans.
 
 ### Cells 20–21: calibration
 
 `CalibratedPD` wraps the trained XGBoost and fits only a small calibrator on a separate window. Every PD is clipped to \[0.0005, 0.9995\], the Basel III floor (S1-16).
 
 1. **Compare** raw, sigmoid and isotonic: fit on 2014 H1, score on 2014 H2.
-2. **Choose:** sigmoid is preferred. It is smooth (no flat steps for Stage 5's search), has 2 parameters and never outputs 0 or 1. Another method wins only if its decile ECE is better by more than 0.005.
+2. **Choose:** sigmoid is preferred. It is smooth (no flat steps for Stage 4's loan-size search), has 2 parameters and never outputs 0 or 1. Another method wins only if its decile ECE is better by more than 0.005.
 3. **Refit** the chosen calibrator on all of 2014 (S1-17), the most recent data before the test year.
 
 | Method (scored on 2014 H2) | AUC | Brier | Decile ECE | Mean PD | Actual |
 | --- | --- | --- | --- | --- | --- |
-| Raw | 0.6830 | 0.1152 | 0.0088 | 0.1329 | 0.1413 |
-| Sigmoid | 0.6830 | 0.1151 | 0.0060 | 0.1377 | 0.1413 |
-| Isotonic | 0.6825 | 0.1151 | 0.0055 | 0.1373 | 0.1413 |
+| Raw | 0.6821 | 0.1153 | 0.0093 | 0.1331 | 0.1413 |
+| Sigmoid | 0.6821 | 0.1152 | 0.0067 | 0.1374 | 0.1413 |
+| Isotonic | 0.6820 | 0.1152 | 0.0068 | 0.1371 | 0.1413 |
 
-Isotonic beat sigmoid by 0.0005, below the 0.005 margin, so **sigmoid** was selected. Refitting on all of 2014 moved the 2015 mean PD from 0.1367 to 0.1387, closer to the actual 0.1489. AUC barely changes because calibration keeps the order of scores and only fixes their level.
+Isotonic was no better than sigmoid (0.0068 vs 0.0067), let alone by the 0.005 margin, so **sigmoid** was selected. Refitting on all of 2014 moved the 2015 mean PD from 0.1362 to 0.1383, closer to the actual 0.1489. AUC barely changes because calibration keeps the order of scores and only fixes their level.
 
 ### Cells 22–23: evaluation on the 2015 vault
 
@@ -365,36 +366,36 @@ The first and only use of the test set.
 
 | Model | AUC | KS | Brier | Decile ECE | Mean PD (actual 0.149) |
 | --- | --- | --- | --- | --- | --- |
-| Logistic regression benchmark | 0.674 | 0.253 | 0.235 | 0.325 | 0.474 |
-| XGBoost raw | 0.685 | 0.265 | 0.120 | 0.017 | 0.132 |
-| XGBoost + sigmoid (selected) | 0.685 | 0.265 | 0.120 | 0.0105 | 0.139 |
+| Logistic regression benchmark | 0.672 | 0.252 | 0.237 | 0.328 | 0.476 |
+| XGBoost raw | 0.684 | 0.265 | 0.120 | 0.017 | 0.132 |
+| XGBoost + sigmoid (selected) | 0.684 | 0.265 | 0.120 | 0.0111 | 0.138 |
 
-The logistic regression's mean PD of 0.474 comes from `class_weight="balanced"`, which trains as if half of loans default. It is a fair ranking benchmark, not a calibration one. No loan hit the 0.05% floor; PDs range from 0.004 to 0.786.
+The logistic regression's mean PD of 0.476 comes from `class_weight="balanced"`, which trains as if half of loans default. It is a fair ranking benchmark, not a calibration one. No loan hit the 0.05% floor; PDs range from 0.004 to 0.836. For scale: predicting the 2015 base rate for every loan gives Brier 0.127, so the model's 0.120 is a 5.3% improvement.
 
 Decile table (1 = riskiest 10% of 2015 loans):
 
 | Decile | Actual default rate | Mean predicted PD | Share of all defaults caught (cumulative) |
 | --- | --- | --- | --- |
-| 1 | 31.7% | 31.3% | 21.3% |
-| 2 | 24.0% | 22.1% | 37.4% |
-| 3 | 20.2% | 18.2% | 51.0% |
-| 4 | 17.0% | 15.5% | 62.4% |
-| 5 | 14.9% | 13.3% | 72.4% |
-| 6 | 12.7% | 11.4% | 80.9% |
-| 7 | 10.6% | 9.6% | 88.0% |
-| 8 | 8.4% | 7.9% | 93.7% |
-| 9 | 6.1% | 6.0% | 97.8% |
-| 10 | 3.3% | 3.5% | 100% |
+| 1 | 31.5% | 31.2% | 21.1% |
+| 2 | 24.1% | 22.0% | 37.3% |
+| 3 | 20.0% | 18.1% | 50.8% |
+| 4 | 17.3% | 15.4% | 62.4% |
+| 5 | 14.9% | 13.2% | 72.4% |
+| 6 | 12.8% | 11.4% | 81.0% |
+| 7 | 10.5% | 9.6% | 88.0% |
+| 8 | 8.3% | 7.9% | 93.6% |
+| 9 | 6.3% | 6.1% | 97.8% |
+| 10 | 3.2% | 3.5% | 100% |
 
-Default rates fall steadily down the deciles, so ranking holds across the whole range. The riskiest 30% of loans contain 51% of defaults. Predictions sit 1–2 points under actuals in the middle deciles, the same drift seen in the mean. The cell also draws a reliability diagram, a PD histogram and ROC curves.
+Default rates fall steadily down the deciles, so ranking holds across the whole range. The riskiest 30% of loans contain 51% of defaults. Predictions sit 1.4–2.1 points under actuals in deciles 2–6, the same drift seen in the mean. Split by Lending Club grade instead, which the model never sees, calibration is compressed: grade A 7.3% predicted vs 5.4% actual, grade E 24.8% vs 32.8%, grade F 28.7% vs 42.4%. Lending Club's grade holds information the model lacks; Stage 3 and Stage 6 deal with the consequences. The cell also draws a reliability diagram, a PD histogram and ROC curves.
 
 ### Cells 24–25: interpretation
 
 The focus is calibration-in-the-large, because expected loss uses PD directly.
 
-- Raw under-predicts by 1.7 points; the selected model by **1.0 point**, an expected-loss error of **−6.8%**.
+- Raw under-predicts by 1.7 points; the selected model by **1.1 points**, an expected-loss error of **−7.1%**.
 - Cause: default rates rose each year (12.4% → 13.7% → 14.9%). The calibrator learned 2014's level and 2015 was worse. This is real population drift, and the reason calibration should be refreshed regularly.
-- Decile ECE 0.0105 is under 0.03, so the PDs are usable for risk decisions.
+- Decile ECE 0.0111 is under 0.03, so the PDs are usable for risk decisions.
 
 ### Cells 26–27: illustrative applicants
 
@@ -402,28 +403,30 @@ Five real 2015 rows have key fields overwritten to span the risk range. They sho
 
 | Band | PD range | Share of loans | Actual 2015 default rate |
 | --- | --- | --- | --- |
-| Low | under 0.070 | safest 20% | 4.7% |
-| Moderate | 0.070–0.143 | next 40% | 11.6% |
-| High | 0.143–0.249 | next 30% | 20.4% |
-| Very High | 0.249 and above | riskiest 10% | 31.7% |
+| Low | under 0.071 | safest 20% | 4.7% |
+| Moderate | 0.071–0.142 | next 40% | 11.6% |
+| High | 0.142–0.247 | next 30% | 20.5% |
+| Very High | 0.247 and above | riskiest 10% | 31.5% |
 
 | Candidate | Income | DTI | FICO | Utilisation | History (months) | PD | Band |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Prime | $180,000 | 8 | 760 | 15% | 300 | 0.030 | Low |
-| Balanced | $95,000 | 16 | 710 | 30% | 120 | 0.078 | Moderate |
-| Rebuilder | $65,000 | 21 | 660 | 5% | 80 | 0.119 | Moderate |
-| Risky | $38,000 | 35 | 620 | 85% | 24 | 0.226 | High |
-| Stretch | $52,000 | 28 | 670 | 60.5% | 48 | 0.370 | Very High |
+| Balanced | $95,000 | 16 | 710 | 30% | 120 | 0.068 | Low |
+| Rebuilder | $65,000 | 21 | 660 | 5% | 80 | 0.101 | Moderate |
+| Risky | $38,000 | 35 | 620 | 85% | 24 | 0.251 | Very High |
+| Stretch | $52,000 | 28 | 670 | 60.5% | 48 | 0.270 | Very High |
 
 "Stretch" scores worse than "Risky" despite a higher FICO. Only the listed fields were overwritten; the rest, such as loan amount and recent account openings, come from the real applicant behind each row, and the purpose differs (`small_business` has the highest default rate of any purpose, 21.9% in training). This is a good example of why single-field intuition can mislead.
 
 ### Cells 28–29: WOE, SHAP, PSI/CSI monitoring
 
-**WOE/IV of the final score.** The 2015 PDs are cut into 10 equal bins. The bin labels look like `(0.999, 28303.5]` because the code bins on ranks to break ties, so labels are rank ranges, not PDs. WOE falls steadily from +1.63 (safest bin) to −0.98 (riskiest). **IV = 0.457.** The "over 0.5 is suspicious" rule is for single raw features, not a model score that combines 68 of them. Monthly IV stays between 0.37 and 0.50 all year.
+**WOE/IV of the final score.** The 2015 PDs are cut into 10 equal bins. The bin labels look like `(0.999, 28303.5]` because the code bins on ranks to break ties, so labels are rank ranges, not PDs. WOE falls steadily from +1.66 (safest bin) to −0.97 (riskiest). **IV = 0.456.** The "over 0.5 is suspicious" rule is for single raw features, not a model score that combines 67 of them. Monthly IV stays between 0.38 and 0.47 all year.
 
-**SHAP.** Run on 5,000 test rows using the uncalibrated XGBoost. Sigmoid calibration keeps the order of scores, so the feature ranking is the same. Top 10: `total_effective_income`, `fico_range_high`, `loan_amnt`, `acc_open_past_24mths`, `effective_dti_capped`, `mths_since_recent_bc`, `mths_since_recent_inq`, `revol_util`, `purpose_credit_card`, `num_tl_op_past_12m`. Every one has a clear credit story, which is the SR 11-7 conceptual soundness check.
+**SHAP.** Run on 5,000 test rows using the uncalibrated XGBoost. Sigmoid calibration keeps the order of scores, so the feature ranking is the same. Top 10: `fico_range_high`, `total_effective_income`, `loan_amnt`, `acc_open_past_24mths`, `effective_dti_capped`, `mths_since_recent_bc`, `mths_since_recent_inq`, `num_tl_op_past_12m`, `revol_util`, `purpose_credit_card`. Every one has a clear credit story, which is the SR 11-7 conceptual soundness check.
 
-**PSI and CSI.** Each month of 2015 is compared with the training distribution. PSI on the score was 0.007–0.026 and the highest CSI among the top 5 features was 0.097, all under the 0.10 stable line. Inputs stayed stable while the default rate rose. PSI cannot detect that kind of drift, which is why outcomes must be monitored too.
+**PSI and CSI.** Each month of 2015 is compared with the training distribution, using training deciles with open outer edges and a separate bin for missing values (`clare.metrics.psi`, the same function Stage 6 uses). PSI on the score was 0.008–0.025, well under the 0.10 stable line. Over 2015, four of the top five numeric SHAP features had CSI 0.01–0.08 (stable). The fifth, `acc_open_past_24mths`, scores 1.64 (red) every month, and all of it is missingness: Lending Club didn't collect the field before 2012, so it is missing for 20.3% of training loans and for none in 2015. With missing values left out, its CSI is 0.056. That is a change in data collection, not in applicants, which is why Stage 6 monitors against 2014, when every field was collected. (An earlier version of the index dropped missing and out-of-range values and reported a maximum CSI of 0.097.)
+
+Inputs and the score stayed stable while the default rate rose. PSI cannot detect that kind of drift, which is why outcomes must be monitored too.
 
 ### Cells 30–31: saving artifacts
 
@@ -435,11 +438,11 @@ Five real 2015 rows have key fields overwritten to span the risk range. They sho
 | `feature_list.json` | Features, numeric/categorical split, constraints, sparse drops |
 | `split.json` | Scope, split years, cleaning row counts |
 | `metrics.json` | Calibration comparison, CV AUC, constraint cost, test metrics, IV |
-| `scored_loans.parquet` (70 MB) | All 618,584 loans: split, `pd_raw`, `pd`, the 68 features and pass-through columns for later stages (`int_rate`, `grade`, recoveries, payments, `zip_code`, `title`) |
+| `scored_loans.parquet` (70 MB) | All 618,584 loans: split, `pd_raw`, `pd`, the 67 features and pass-through columns for later stages (`int_rate`, `grade`, recoveries, payments, `zip_code`, `addr_state`, `title`) |
 
 ## Feature dictionary
 
-The model uses 68 features; 83 columns were dropped by the audit and 14 more for being empty in the training years. The features that matter most are income, FICO, loan amount, recent account openings and DTI. Together they cover the five classic credit questions: capacity to repay, past behaviour, size of the ask, appetite for new credit, and existing burden.
+The model uses 67 features; 84 columns were dropped by the audit and 14 more for being empty in the training years. The features that matter most are FICO, income, loan amount, recent account openings and DTI. Together they cover the five classic credit questions: capacity to repay, past behaviour, size of the ask, appetite for new credit, and existing burden.
 
 **How to read the tables.** IV is computed on 2007–2013 training data (the bands are in the ML primer). SHAP rank is the position among the top 20 model drivers on 2015 data; a dash means outside the top 20. ↑ means higher values mean more risk, ↓ less risk. "Mono" marks a monotonic constraint.
 
@@ -449,21 +452,21 @@ The model uses 68 features; 83 columns were dropped by the audit and 14 more for
 
 | Feature | IV | SHAP rank | Direction | What it is and why it is kept |
 | --- | --- | --- | --- | --- |
-| `total_effective_income` | 0.089 | 1 | ↓ | Annual income, joint income for joint applications. The most important driver: income is the capacity to repay. |
-| `loan_amnt` | 0.006 | 3 | ↑ mono | Amount requested. In raw data bigger loans default slightly less (13.1% in the smallest fifth, 11.1% in the largest) because LC gave them to higher earners. Holding income fixed, more debt means more risk; the constraint enforces that, and Stage 5 needs it to search loan sizes safely. |
+| `total_effective_income` | 0.089 | 2 | ↓ | Annual income, joint income for joint applications. The second most important driver: income is the capacity to repay. |
+| `loan_amnt` | 0.006 | 3 | ↑ mono | Amount requested. In raw data bigger loans default slightly less (13.1% in the smallest fifth, 11.1% in the largest) because LC gave them to higher earners. Holding income fixed, more debt means more risk; the constraint enforces that, and the Stage 4 engine needs it to search loan sizes safely. |
 | `effective_dti_capped` | 0.039 | 5 | ↑ mono | Debt-to-income, joint where relevant, capped at 50. Existing burden on income. |
 | `emp_length` | 0.013 | — | ↓ slightly | Years in current job, 0 to 10+. Job stability. |
 | `home_ownership` | 0.029 | 15 (RENT) | Renters riskier | MORTGAGE 10.5% default in training, OWN 13.1%, RENT 14.3%. Mortgage holders have passed another lender's checks. |
 | `verification_status` | 0.002 | — | Mixed | Whether LC checked income. Verified loans default slightly more because LC chose to verify riskier-looking files. |
-| `purpose` | 0.031 | 9 (credit\_card) | Varies | Stated use. Paying off credit cards (10.5%) is safest; small business (21.9%) is riskiest. |
+| `purpose` | 0.031 | 10 (credit\_card) | Varies | Stated use. Paying off credit cards (10.5%) is safest; small business (21.9%) is riskiest. |
 
 ### Credit score and history length
 
 | Feature | IV | SHAP rank | Direction | What it is and why it is kept |
 | --- | --- | --- | --- | --- |
-| `fico_range_high`, `fico_range_low` | 0.140 each | 2 (high) | ↓ mono | The 4-point FICO band at application. Highest IV of any feature. The two are almost identical, so the model mostly uses one. |
-| `months_of_credit_history` | 0.018 | 19 | ↓ | Months since the first credit account. More history, more evidence. |
-| `mo_sin_old_rev_tl_op` | 0.022 | 18 | ↓ | Months since the oldest revolving account was opened. |
+| `fico_range_high`, `fico_range_low` | 0.140 each | 1 (high) | ↓ mono | The 4-point FICO band at application. Highest IV of any feature and the top SHAP driver. The two are almost identical, so the model mostly uses one. |
+| `months_of_credit_history` | 0.018 | 18 | ↓ | Months since the first credit account. More history, more evidence. |
+| `mo_sin_old_rev_tl_op` | 0.022 | 17 | ↓ | Months since the oldest revolving account was opened. |
 | `mo_sin_old_il_acct` | 0.014 | — | ↓ | Months since the oldest instalment loan was opened. |
 
 ### Credit seeking: recent applications and new accounts
@@ -471,9 +474,9 @@ The model uses 68 features; 83 columns were dropped by the audit and 14 more for
 | Feature | IV | SHAP rank | Direction | What it is and why it is kept |
 | --- | --- | --- | --- | --- |
 | `acc_open_past_24mths` | 0.038 | 4 | ↑ | Accounts opened in the past 2 years. Rapid credit-taking often signals cash-flow strain. |
-| `num_tl_op_past_12m` | 0.030 | 10 | ↑ | Accounts opened in the past 12 months. |
+| `num_tl_op_past_12m` | 0.030 | 8 | ↑ | Accounts opened in the past 12 months. |
 | `mths_since_recent_inq` | 0.028 | 7 | ↓ | Months since the latest hard inquiry. A very recent inquiry means active credit shopping. |
-| `multiple_recent_inquiries` | 0.021 | 11 | ↑ | Engineered: more than 1 inquiry in 6 months. |
+| `multiple_recent_inquiries` | 0.021 | 12 | ↑ | Engineered: more than 1 inquiry in 6 months. |
 | `mths_since_recent_bc` | 0.030 | 6 | ↓ | Months since the latest credit card was opened. |
 | `mo_sin_rcnt_tl` | 0.027 | 16 | ↓ | Months since any account was opened. |
 | `mo_sin_rcnt_rev_tl_op` | 0.028 | — | ↓ | Months since the latest revolving account was opened. |
@@ -482,8 +485,8 @@ The model uses 68 features; 83 columns were dropped by the audit and 14 more for
 
 | Feature | IV | SHAP rank | Direction | What it is and why it is kept |
 | --- | --- | --- | --- | --- |
-| `revol_util` | 0.038 | 8 | ↑, U-shaped near 0 | Revolving balance over limit. Left unconstrained because 0% use can mean a thin file: training default rate is 11.9% at 0%, 7.3% at 5–10%, 15.1% at 80–100%. |
-| `bc_open_to_buy` | 0.066 | 12 | ↓ | Unused credit-card limit. A cushion for shocks. |
+| `revol_util` | 0.038 | 9 | ↑, U-shaped near 0 | Revolving balance over limit. Left unconstrained because 0% use can mean a thin file: training default rate is 11.9% at 0%, 7.3% at 5–10%, 15.1% at 80–100%. |
+| `bc_open_to_buy` | 0.066 | 11 | ↓ | Unused credit-card limit. A cushion for shocks. |
 | `total_bc_limit` | 0.057 | 13 | ↓ | Total credit-card limit. Other lenders' trust in the borrower. |
 | `bc_util` | 0.032 | — | ↑ | Credit-card balance over credit-card limit. |
 | `percent_bc_gt_75` | 0.033 | 20 | ↑ | Share of credit cards above 75% of their limit. |
@@ -498,7 +501,7 @@ The model uses 68 features; 83 columns were dropped by the audit and 14 more for
 | Feature | IV | SHAP rank | Direction | What it is and why it is kept |
 | --- | --- | --- | --- | --- |
 | `tot_hi_cred_lim` | 0.054 | — | ↓ | Total credit limits across all accounts. Overall creditworthiness as judged by other lenders. |
-| `avg_cur_bal` | 0.048 | 17 | ↓ | Average balance per account. High often means a mortgage, which tracks stability. |
+| `avg_cur_bal` | 0.048 | 19 | ↓ | Average balance per account. High often means a mortgage, which tracks stability. |
 | `tot_cur_bal` | 0.044 | — | ↓ | Total balance on all accounts. |
 | `total_bal_ex_mort` | 0.014 | — | ↓ | Total balance excluding mortgage. Larger balances come with larger incomes and limits, so risk falls as it rises (13.9% to 10.5% across fifths). |
 | `total_il_high_credit_limit` | 0.009 | — | ↓ weakly | Total original amount of instalment loans. |
@@ -528,7 +531,6 @@ All have low IV because these events are rare among approved loans; LC already s
 
 | Feature | IV | Notes |
 | --- | --- | --- |
-| `addr_state` | 0.013 | US state. Captures regional economies; kept at state level as the fair-lending-safer alternative to ZIP code. |
 | `issue_month` | 0.001 | Calendar month of issue, for seasonality. Month repeats every year, unlike year. |
 | `revol_util_missing` | 0.000 | Engineered flag for a missing utilisation value. |
 | `application_type`, `is_joint_app`, `fico_is_missing` | 0.000 | **Constant in the training years**: every 2007–2013 loan is individual with a FICO score. They are origination-safe but the model cannot learn from them yet. |
@@ -545,7 +547,8 @@ All have low IV because these events are rare among approved loans; LC already s
 | LC's own grade and price | 3 | `grade`, `sub_grade`, `int_rate`. LC's model output, so using them would copy LC's model; later stages set price, so price cannot be an input. |
 | Identifiers | 3 | `id`, `member_id`, `url`. Unique per loan, no pattern to learn. |
 | Free text / high cardinality | 3 | `emp_title` (\~513,000 values), `title` (\~63,000), `desc` (\~124,000). Too sparse and messy to encode. |
-| Fair-lending proxy (S1-13) | 1 | `zip_code`. Can stand in for race; \~900 sparse values. `addr_state` is kept instead. |
+| Fair-lending proxy (S1-13) | 1 | `zip_code`. Can stand in for race; \~900 sparse values. |
+| Geography (S1-19) | 1 | `addr_state` (IV 0.013). A redlining proxy; removing it cost AUC 0.0005 and 0.3% of 2015 realised NPV and narrowed state approval gaps (lowest ratio 0.84 → 0.94). Kept in the scored data for fair-lending monitoring. |
 | LC investor decision (S1-14) | 1 | `initial_list_status`. How LC sold the loan to investors, not a borrower trait, and its mix drifts over time. |
 | Calendar year (S1-02) | 1 | `issue_year`. The model cannot learn an effect for a year it has never seen. |
 | Constant after scope (S1-01) | 1 | `term`. Always 36. |
@@ -559,13 +562,13 @@ All have low IV because these events are rare among approved loans; LC already s
 
 ## Decision log
 
-Eighteen changes (S1-01 to S1-18) were made and recorded in `docs/stage1-changes-PRD.md`. Together they lifted test AUC from 0.6745 to 0.6845 and cut monthly score PSI from 0.12–0.18 to 0.01–0.03. The before figures are not directly comparable: they included 60-month loans and the leaking `payment_plan_start_date`.
+Eighteen changes (S1-01 to S1-18) were made and recorded in `docs/stage1-changes-PRD.md`. Together they lifted test AUC from 0.6745 to 0.6845 (0.6838 after S1-19 removed `addr_state`) and cut monthly score PSI from 0.12–0.18 to 0.01–0.03. The before figures are not directly comparable: they included 60-month loans and the leaking `payment_plan_start_date`.
 
 | ID | Decision | Why | Evidence |
 | --- | --- | --- | --- |
 | S1-01 | 36-month loans only; `term` dropped | 60-month 2015 loans cannot mature before the data ends, so their PDs could not be checked | 618,584 loans in scope |
 | S1-02 | Drop `issue_year`, keep `issue_month` | A year the model has never seen has no learned effect, and year values drift by construction | Monthly PSI fell from 0.12–0.18 to 0.01–0.03 |
-| S1-03 | Monotonic constraints on loan amount, DTI, FICO | Economic sense; Stage 5's loan-size search needs PD to rise with amount | AUC cost 0.0004; 0 vs 1,162 violations |
+| S1-03 | Monotonic constraints on loan amount, DTI, FICO | Economic sense; the Stage 4 loan-size search needs PD to rise with amount | AUC cost 0.0006; 0 vs 1,427 violations (0.0004 and 1,162 in the first build) |
 | S1-04 | Save model, specs, metrics and scored loans | Later stages load results without re-running Stage 1 | `artifacts/` |
 | S1-05 | Logic moved into the `clare/` package | Reuse across stages; the notebook only orchestrates | — |
 | S1-06 | No `scale_pos_weight`; calibrators compared on 2014 H1 → H2 | Reweighting distorts probabilities; comparison needs unseen data | Calibration table |
@@ -578,14 +581,14 @@ Eighteen changes (S1-01 to S1-18) were made and recorded in `docs/stage1-changes
 | S1-13 | Drop `zip_code` as a feature | Fair-lending proxy risk, \~900 sparse values; kept as a non-feature column for Stage 2 | — |
 | S1-14 | Drop `initial_list_status` | LC investor decision, not a borrower trait | 100% "f" through 2011, 59% "w" by 2015 |
 | S1-15 | Training-only IV screening; drop 14 fields >95% missing in training | Evidence without leakage; fields that did not exist cannot be learned | No IV > 0.5; FICO top at 0.14 |
-| S1-16 | Sigmoid preferred; PD floor 0.05% | Isotonic gave 627 test loans PD = 0 and 35 a PD ≥ 0.99, with flat steps Stage 5 would chase | PD range 0.39%–78.6%, none at the floor |
-| S1-17 | Refit the chosen calibrator on all of 2014 | Use the most recent pre-test data against vintage drift | Expected-loss gap −8.6% → −6.8% |
-| S1-18 | Decile ECE as the selection metric | Equal-width bins hide miscalibration where most PDs sit | Test decile ECE 0.0105; every decile within 2 points |
+| S1-16 | Sigmoid preferred; PD floor 0.05% | Isotonic gave 627 test loans PD = 0 and 35 a PD ≥ 0.99, with flat steps the loan-size search would chase | PD range 0.40%–83.6%, none at the floor |
+| S1-17 | Refit the chosen calibrator on all of 2014 | Use the most recent pre-test data against vintage drift | Expected-loss gap −8.5% → −7.1% |
+| S1-18 | Decile ECE as the selection metric | Equal-width bins hide miscalibration where most PDs sit | Test decile ECE 0.0111; every decile within 2.1 points |
 
 ## Known limitations
 
-- **Mean PD is 1 point low on 2015** (13.9% vs 14.9%) because 2015 loans performed worse than any earlier vintage. Stage 3 will stress-test PD × 1.0 / 1.1 / 1.2.
-- **AUC of 0.685 is modest.** It is typical for application-only data without full bureau files, and the model does not use LC's grade, which embedded LC's own extra information.
+- **Mean PD is 1.1 points low on 2015** (13.8% vs 14.9%) because 2015 loans performed worse than any earlier vintage. Stage 3 will stress-test PD × 1.0 / 1.1 / 1.2.
+- **AUC of 0.684 is modest.** It is typical for application-only data without full bureau files, and it matches LC's own interest rate as a ranking (0.678). The model does not use LC's grade, which embeds LC's own extra information; by grade, calibration is compressed (grade E 24.8% predicted vs 32.8% actual).
 - **Three kept features are constant in training:** `application_type`, `is_joint_app`, `fico_is_missing`. Joint applications only began in late 2015, so the model treats every applicant as individual.
 - **Approved loans only.** The model never sees applicants LC rejected, so its PDs for applicant types LC usually turned down are uncertain. Stage 2 (reject inference) addresses this.
 - **A small censoring bias remains** in the newest vintages, because loans still running at data end are excluded.
@@ -597,13 +600,13 @@ Eighteen changes (S1-01 to S1-18) were made and recorded in `docs/stage1-changes
 
 **Why not use LC's grade or interest rate? They are very predictive.** They are LC's own model output. Using them would copy LC's model instead of building one, and later stages set the price, so price cannot also be an input.
 
-**Why is the IV of the final score (0.457) fine when 0.5 is "suspicious"?** The 0.5 warning applies to a single raw feature, where it suggests leakage. A model score combines 68 features, so a strong IV is expected.
+**Why is the IV of the final score (0.456) fine when 0.5 is "suspicious"?** The 0.5 warning applies to a single raw feature, where it suggests leakage. A model score combines 67 features, so a strong IV is expected.
 
 **Why does loan amount rank third in SHAP but have almost no IV?** IV looks at one feature alone. Loan amount matters relative to income: the model learns the interaction that IV cannot see.
 
-**Why do bigger loans look safer in the raw data but the model forces PD up with amount?** LC gave big loans to high earners, so raw data mixes amount with income. Holding the borrower fixed, more debt cannot reduce risk; the constraint encodes that, at a cost of 0.0004 AUC.
+**Why do bigger loans look safer in the raw data but the model forces PD up with amount?** LC gave big loans to high earners, so raw data mixes amount with income. Holding the borrower fixed, more debt cannot reduce risk; the constraint encodes that, at a cost of 0.0006 AUC.
 
-**Why sigmoid over isotonic when isotonic had slightly lower ECE?** The gain was 0.0005, a tenth of the 0.005 materiality margin. Sigmoid is smooth, has 2 parameters and never outputs 0 or 1; isotonic gave 627 loans a PD of exactly 0.
+**Why sigmoid over isotonic?** Isotonic was no better on 2014 H2 (decile ECE 0.0068 vs 0.0067), and it would have needed to beat sigmoid by the 0.005 materiality margin. Sigmoid is smooth, has 2 parameters and never outputs 0 or 1; in the first build isotonic gave 627 loans a PD of exactly 0.
 
 **Why is the logistic regression so badly calibrated?** It was trained with `class_weight="balanced"`, which treats defaults as half the data. It is a ranking benchmark only.
 
@@ -611,9 +614,11 @@ Eighteen changes (S1-01 to S1-18) were made and recorded in `docs/stage1-changes
 
 **Why is SHAP run on the uncalibrated model?** Calibration is an order-preserving transform, so the ranking of drivers is the same; the raw tree model is what SHAP's fast tree method works on.
 
+**Why is one feature's CSI red if nothing changed?** `acc_open_past_24mths` is missing for every pre-2012 training loan (20% of training) and present for every 2015 loan. The index counts that change in missingness, as it should; with missing values left out the CSI is 0.056. It reflects data collection, not applicants, so Stage 6 monitors against 2014.
+
 **If PSI is stable, why did default rates rise?** PSI measures input and score distributions, not outcomes. The same kinds of applicants defaulted more in 2015, likely because of the economy and LC's growth. That is why outcomes are monitored as well.
 
-**Why drop `zip_code` but keep `addr_state`?** ZIP code can stand in for race at neighbourhood level and has \~900 sparse values. State is coarse enough to capture regional economies with far less proxy risk.
+**Why drop `zip_code` and `addr_state`?** ZIP code can stand in for race at neighbourhood level and has \~900 sparse values. State was kept at first as the coarser option, but Stage 5 showed it still widened state approval gaps (lowest ratio 0.84) for almost no accuracy (AUC 0.0005), so it was removed too [S1-19]. Other features still carry some regional information, which the fair-lending monitoring watches.
 
 **Why keep features with IV under 0.02?** Selection is governance-first: every origination-safe feature stays, and XGBoost weighs them. Weak features alone can help in combination, and constrained, regularised trees limit overfitting.
 
@@ -629,6 +634,6 @@ A code review of all five stages ([docs/fixes-PRD.md](../docs/fixes-PRD.md), Dec
 | --- | --- |
 | Censoring measured [F-10] | Only 147 of 283,173 2015 loans (0.05%) were still open when the data was taken; counting all of them as defaults would move the 2015 default rate by at most 0.02 points. The 2,749 "Does not meet the credit policy" loans (2007–10, 27.7% default rate) stay excluded. Both are in the README |
 | Tuning note [F-14] | The XGBoost settings (300 trees, depth 5, learning rate 0.05) were fixed, not searched. A time-aware tuning run is a known, out-of-scope improvement |
-| Model version [F-04] | Every later stage records a hash of `pd_model.joblib` and `feature_list.json`. Re-training Stage 1 means re-running Stages 2–5; the engine refuses to load a mix |
+| Model version [F-04] | Every later stage records a hash of `pd_model.joblib` and `feature_list.json`. Re-training Stage 1 means re-running Stages 2–6; the engine refuses to load a mix |
 | Raw input [F-02] | `clare/schema.py` turns raw application fields into the engineered features with `engineer_features`, so training and serving share one code path. On 300 raw July-2015 applications it reproduces the scored PDs exactly |
 | Tests [F-05] | `tests/` checks, among others, that PD never falls as the amount rises and never rises with FICO (the monotone constraints) |

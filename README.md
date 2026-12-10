@@ -4,17 +4,27 @@
 
 An end-to-end consumer credit decision system built on Lending Club data (36-month loans). For each applicant it estimates the probability of default (PD), prices the loan, decides whether to approve and for how much, and explains every decline. It is served as an API with a demo page, and replayed month by month through 2016–18 against a competitor, a rising cost of funds and its own model drift. Each stage is backtested against what actually happened to Lending Club's loans.
 
+**In short:** the PD model ranks risk at least as well as Lending Club's own interest rate does, without using Lending Club's grade or rate. Choosing loans with it on expected profit beat Lending Club's 2015 book by $8.4M, where simple grade or rate rules gained $0.3M at most. When the engine instead competed on price in 2016–18, the loans it won defaulted 75% above prediction (a winner's curse), and its own monitoring caught it.
+
 ## Results
 
 | | Result (2015 out-of-time test unless noted) |
 |---|---|
-| **PD model** | AUC 0.684 · KS 0.265 · Brier 0.120 · decile ECE 0.011 (no geography inputs) |
+| **PD model** | AUC 0.684 (95% CI 0.681–0.686), against 0.678 for Lending Club's own interest rate used as a risk score · KS 0.265 · Brier 0.120 (0.127 when predicting the base rate for every loan) · decile ECE 0.011. No grade, rate or geography inputs |
 | **Reject inference** | Bias on hidden rejects (2014 pseudo-rejects) cut from −10.3 pts to −0.9 pt |
-| **Approval policy** | **$75.7M vs Lending Club's $67.3M realised NPV (+12.5%)**, with a lower default rate (13.9% vs 14.9%) |
+| **Approval policy** | **$75.7M vs Lending Club's $67.3M realised NPV (+12.5%; 95% CI +$7.1M to +$9.7M)**, with a lower default rate (13.9% vs 14.9%). The best naive rule chosen the same way on 2014 (decline sub-grades F5, G4, G5, or cap the rate) adds $0.2–0.3M |
 | **Expansion (2013, expected)** | **+26,824 loans (+34%) and +$17.7M expected NPV** from Lending Club's rejected applicants, at Lending Club's default rate |
 | **Risk and compliance** | 2008-style stress: the book's expected NPV goes from +$122M to −$75M. CECL day-1 reserve 1.00× realised losses on 2014 (the calibration year) and 0.89× on 2015 (out of time). State removed from the model (costs 0.3% of NPV); lowest state approval ratio 0.94 |
-| **Production replay (2016–18)** | **Winner's curse measured:** loans the engine won on price charged off 1.75× the model PD, against 1.11× for loans it lost. Choosing loans at Lending Club's price: **$199.7M vs Lending Club's $143.3M**; undercutting Lending Club: $2.6M. Model drift (A/E 0.97 → 1.33) caught by monitoring and fixed by a recalibrated challenger in Jul 2018 |
-| **Service** | FastAPI with adverse action notices and counteroffers; API = library on 300 raw applications; load-tested: single decision p50 56 ms, p95 78 ms over HTTP on a laptop CPU |
+| **Production replay (2016–18)** | **Winner's curse measured:** loans the engine won on price charged off 1.75× the model PD, against 1.11× for loans it lost. Choosing loans at Lending Club's price: **$199.7M vs Lending Club's $143.3M** (cash realised to March 2019 plus the projected value of balances still open); undercutting Lending Club: $2.6M. Model drift (A/E 0.97 → 1.33) caught by monitoring and fixed by a recalibrated challenger in Jul 2018 |
+| **Service** | FastAPI with adverse action notices and counteroffers; API = library on 300 raw applications; load-tested: single decision p50 56 ms, p95 78 ms over HTTP on a laptop CPU (about 25 ms of that is the engine's in-process `decide()`) |
+
+Confidence intervals resample loans, so they cover sampling noise, not a different economic year. The benchmarks are recomputed from the saved artifacts by `python tools/benchmarks.py` and checked by `tests/test_benchmarks.py`.
+
+![Stage 1 calibration on 2015: close by risk decile, compressed by Lending Club grade](docs/figures/calibration_2015.png)
+
+By its own risk deciles the model is within 2.1 points everywhere; it under-predicts deciles 2–6 by 1.4–2.1 points because 2015 defaulted more than 2014, the calibration year. By Lending Club grade, which the model never sees, it is compressed: grade A over-predicted, grades D–G under-predicted. Lending Club's grade carries information the model lacks, which is what the replay's winner's curse exposes:
+
+![2016-18 replay: loans the engine won on price charged off far above prediction in every grade](docs/figures/winners_curse_2016_18.png)
 
 ## How It Works
 
@@ -74,7 +84,7 @@ The service runs on the 2.6 MB serving bundle in `service/model/`. `GET /v1/exam
 
 ## Setup
 
-**Fastest route (no dataset needed):** `pip install -r requirements.lock`, then `python tools/fetch_artifacts.py` downloads the trained models and outputs of all six stages (212 MB, checksum-verified) from the [`artifacts-v2` release](https://github.com/AshvikMishra/CLARE/releases/tag/artifacts-v2). The Quick Start and all 82 tests then work straight away.
+**Fastest route (no dataset needed):** `pip install -r requirements.lock`, then `python tools/fetch_artifacts.py` downloads the trained models and outputs of all six stages (212 MB, checksum-verified) from the [`artifacts-v2` release](https://github.com/AshvikMishra/CLARE/releases/tag/artifacts-v2). The Quick Start and all 95 tests then work straight away.
 
 **Full rebuild from the raw data:**
 
@@ -84,15 +94,15 @@ The service runs on the 2.6 MB serving bundle in `service/model/`. `GET /v1/exam
    - `accepted_2007_to_2018Q4.csv` → `data/accepted_loans.csv`
    - `rejected_2007_to_2018Q4.csv` → `data/extra_datasets/rejected_loans.csv`
 4. Run the notebooks in order. Each one writes its outputs to `artifacts/`.
-   - `stage-1/test-stage-1.ipynb`
+   - `stage-1/stage1-pd-model.ipynb`
    - `stage-2/stage2-reject-inference.ipynb`
    - `stage-3/stage3-policy.ipynb`
    - `stage-4/stage4-decision-engine.ipynb`
    - `stage-5/stage5-risk.ipynb` (downloads public FRED series once)
    - `stage-6/stage6-replay.ipynb` (about 25 minutes; downloads the 3-year Treasury series once)
-5. `python -m pytest tests -q` (82 tests, about 20 seconds) checks the saved artifacts: every stage's acceptance criteria (Stage 1's from its saved metrics), provenance across all stages, engine = Stage 3, single = batch, API = library, no look-ahead in the replay, monotonicity, closed-form economics, input validation and the fixes in [docs/fixes-PRD.md](docs/fixes-PRD.md). On a fresh clone, before the notebooks have run, only the 18 closed-form tests (economics and replay building blocks) run and the rest are skipped.
+5. `python -m pytest tests -q` (95 tests, about 30 seconds) checks the saved artifacts: every stage's acceptance criteria (Stage 1's from its saved metrics), provenance across all stages, engine = Stage 3, single = batch, API = library, no look-ahead in the replay, monotonicity, closed-form economics and metrics, input validation, the README benchmarks and the fixes in [docs/fixes-PRD.md](docs/fixes-PRD.md). On a fresh clone, before the notebooks have run, only the 23 closed-form tests (economics, metrics and replay building blocks) run and the rest are skipped.
 
-Re-running a stage means re-running every later stage: each stage records the versions of the Stage 1 model and the earlier outputs it was built from, and the engine won't load a mix. The Stage 4–6 notebooks are generated by `tools/build_nb4.py`, `tools/build_nb5.py` and `tools/build_nb6.py`; `tools/run_nb.py` executes a notebook in place. After re-running Stages 1–4 or 6, `python tools/export_serving.py` refreshes the serving bundle.
+Re-running a stage means re-running every later stage: each stage records the versions of the Stage 1 model and the earlier outputs it was built from, and the engine won't load a mix. The Stage 4–6 notebooks are generated by `tools/build_nb4.py`, `tools/build_nb5.py` and `tools/build_nb6.py`; `tools/run_nb.py` executes a notebook in place. After re-running Stages 1–4 or 6, `python tools/export_serving.py` refreshes the serving bundle, and `python tools/benchmarks.py --figures` refreshes the benchmarks and the figures in `docs/figures/`.
 
 ## Repository Layout
 
@@ -103,10 +113,11 @@ clare/          package: data, features, calibration, metrics, artifacts, reject
                 serving (the one decision path), market, performance, monitoring, challenger, replay
 service/        FastAPI app, demo page (static/), decision log, serving bundle (model/, 2.6 MB)
 stage-1..6/     notebook, README and walkthrough per stage
-docs/           PRD per stage: decisions, deviations, acceptance criteria; fixes-PRD; model card; reviewer Q&A
+docs/           PRD per stage: decisions, deviations, acceptance criteria; fixes-PRD; model card; reviewer Q&A;
+                figures/ (README charts, drawn by tools/benchmarks.py)
 tests/          pytest suite on the saved artifacts
 tools/          notebook builders (Stages 4-6), notebook runner, fetch_artifacts.py, export_serving.py,
-                locustfile.py (load test)
+                benchmarks.py (README benchmarks and figures), locustfile.py (load test)
 .github/        CI: closed-form tests on every push, full suite against the released models
 render.yaml     Render deployment of the service
 artifacts/      models and scored data written by the notebooks (gitignored)

@@ -99,7 +99,7 @@ Run monthly (`clare/monitoring.py`; thresholds in `THRESHOLDS`, results in `arti
 ## Validation Evidence
 
 - Out-of-time test (2015) and production replay (2016–18) on realised outcomes.
-- 82 tests (`tests/`). They cover:
+- 95 tests (`tests/`). They cover:
   - leakage rules;
   - the economics in closed form;
   - API = library on 300 raw applications;

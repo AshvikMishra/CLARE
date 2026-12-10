@@ -7,17 +7,17 @@ Questions a reviewer, interviewer or credit-risk practitioner is likely to ask, 
 | What | Figure | Where |
 |---|---|---|
 | Data | Lending Club 36-month loans; train 2007–13, calibrate 2014, test 2015 (283,026 loans) | Stage 1 |
-| PD model (2015) | AUC 0.684, KS 0.265, decile ECE 0.011; mean PD 13.8% vs 14.9% actual; 67 features | Stage 1 |
+| PD model (2015) | AUC 0.684 (Lending Club's interest rate as a score: 0.678), KS 0.265, decile ECE 0.011; Brier 0.120 vs 0.127 for the base rate; mean PD 13.8% vs 14.9% actual; 67 features | Stage 1 |
 | Reject inference | Uplift k = 1.732; bias on hidden 2014 rejects −10.3 → −0.9 pts; rejects' mean PD 16.0% → 27.8% | Stage 2 |
-| Approval policy (2015 realised) | $75.7M vs Lending Club's $67.3M (+$8.4M, +12.5%); default rate 13.9% vs 14.9%; approves 88.6% | Stage 3 |
+| Approval policy (2015 realised) | $75.7M vs Lending Club's $67.3M (+$8.4M, +12.5%; 95% CI +$7.1M to +$9.7M); default rate 13.9% vs 14.9%; approves 88.6%. Best naive grade or rate rule: +$0.3M | Stage 3 |
 | Economics inputs | LGD 0.897; 3% cost of funds; 1% servicing; prepayment curve (39% run full term) | Stage 3 |
-| Engine | Hurdle 4.45%; rate cap 25.89%; PD ceilings 0.29 (engine-priced), 0.172 (rejected applicants); ~25 ms per call | Stage 4 |
+| Engine | Hurdle 4.45%; rate cap 25.89%; PD ceilings 0.29 (engine-priced), 0.172 (rejected applicants); ~25 ms per in-process call (p50 56 ms over HTTP) | Stage 4 |
 | Expansion (2013, expected) | +26,824 loans (+34%), +$17.7M E[NPV]; $12.6M if reject PDs are 20% higher | Stage 4 |
 | Severe recession | PD × 2.02, LGD +5 pts: 2015 book E[NPV] +$122M → −$75M | Stage 5 |
 | CECL reserve ÷ realised loss | 2014 1.00 (calibration year), 2015 0.89, 2008 0.67 | Stage 5 |
 | Fairness | No 2015 proxy group below 0.8; expansion: 25 of 39 states below 0.8 raw, 0.95–1.08 after credit mix | Stage 5 |
 | Winner's curse (2016–18) | Loans won on price: A/E 1.75 vs 1.11 for loans lost; won priced 12.4% where Lending Club charged 15.2% | Stage 6 |
-| Production replay value (2016–18) | Stage 3 policy at Lending Club's price $199.7M vs Lending Club's book $143.3M; engine competing on price $2.6M | Stage 6 |
+| Production replay value (2016–18) | Stage 3 policy at Lending Club's price $199.7M vs Lending Club's book $143.3M (realised to March 2019 plus the projected value of open balances); engine competing on price $2.6M | Stage 6 |
 | Model drift | Market A/E 0.97 (early 2016) → 1.33 (2018); challenger promoted Jul 2018 at 1.00 | Stage 6 |
 
 ## The Whole Project
@@ -45,7 +45,7 @@ All are fixed and covered by tests: reasons are now direction-aware with an inde
 They are Lending Club's own risk assessment. Using them would make the model a copy of Lending Club's view, and the rate is set after Lending Club has assessed the applicant. The PD is meant to be an independent view from borrower data available at application. The rate is used later, in Stage 3, where it is legitimately known: the policy decides whether to accept a loan at a given price.
 
 **Q: AUC 0.684 is not high. Is the model good enough?**
-It is in the usual range for Lending Club data with origination-only features, and it beats the logistic regression benchmark (0.672). The decisions depend more on calibration than on ranking, because PD feeds dollar amounts. Calibration is strong across deciles (ECE 0.011; every decile within 2 points). The weakness is the level: 13.8% predicted vs 14.9% actual in 2015.
+It ranks at least as well as Lending Club's own price: the interest rate used as a risk score has AUC 0.678 on the same 2015 loans, and the model 0.684 without seeing grade or rate. It is in the published out-of-time range for Lending Club (Boston Fed WP 19-16 reports XGBoost AUC 0.66–0.69 at 12 months ahead), and it beats the logistic regression benchmark (0.672). Dollar decisions need calibrated levels as well as ranking: by risk decile every decile is within 2.1 points (decile ECE 0.011). The weaknesses are the level (13.8% predicted vs 14.9% actual in 2015, so deciles 2–6 under-predict by 1.4–2.1 points) and the grade tails (grade E 24.8% predicted vs 32.8% actual). And Brier 0.120 is only 5% better than predicting the base rate (0.127): ranking is the scarce part. Profit is where it shows: the Stage 3 policy beats Lending Club by $8.4M, against $0.3M for the best naive grade or rate rule.
 
 **Q: Why does it under-predict 2015, and why not fix it?**
 Defaults rose from 2014 to 2015, and calibration is fitted on 2014. Recalibrating on 2015 would use the test year. The consequences are reported, not hidden: Stage 3 shows the cautious direction would have paid, and Stage 5 shows a $43M reserve shortfall that follows from it.
@@ -211,5 +211,5 @@ Not as it is. It needs:
 
 **Q: Why should I trust any of the numbers?**
 - Each stage saves acceptance checks, and all of them pass.
-- 82 tests run in CI against the published models, including single-call = batch, API = library, no look-ahead in the replay, monotonicity, closed-form economics checks, and that the engine reproduces Stage 3's decisions on 2015.
+- 95 tests run in CI against the published models, including single-call = batch, API = library, no look-ahead in the replay, monotonicity, closed-form economics checks, and that the engine reproduces Stage 3's decisions on 2015.
 - A full re-run from raw data reproduces every metric exactly.
