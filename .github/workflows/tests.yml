@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  # Closed-form checks (economics, replay building blocks): need no trained models, so they run on any change.
+  # Closed-form checks (economics, replay building blocks, metrics): need no trained models, so they run on any change.
   unit:
     runs-on: ubuntu-latest
     steps:
@@ -18,7 +18,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.lock
       - run: pip install -r requirements.lock
-      - run: python -m pytest tests/test_economics.py tests/test_replay.py -q
+      - run: python -m pytest tests/test_economics.py tests/test_replay.py tests/test_metrics.py -q
 
   # Full suite against the published models (GitHub Release artifacts-v2), on CPU.
   full:

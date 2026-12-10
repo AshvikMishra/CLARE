@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from .features import MONOTONE_CONSTRAINTS
+from .metrics import psi, psi_categorical  # noqa: F401  (one PSI implementation, shared with Stage 1)
 from .reasons import REASON_TEXT_DIRECTIONAL
 
 THRESHOLDS = {
@@ -28,35 +29,6 @@ THRESHOLDS = {
     "service_errors": {"red": 0.001},
 }
 GREEN, AMBER, RED = "green", "amber", "red"
-
-
-def psi(reference, current, bins: int = 10) -> float:
-    """PSI of a numeric variable, bins = quantiles of the reference (missing values get their own bin)."""
-    ref = pd.Series(reference, dtype=float)
-    cur = pd.Series(current, dtype=float)
-    edges = np.unique(np.nanquantile(ref, np.linspace(0, 1, bins + 1)))
-    if len(edges) < 3:
-        return psi_categorical(ref.round(6), cur.round(6))
-    edges[0], edges[-1] = -np.inf, np.inf
-
-    def shares(s):
-        b = pd.cut(s, edges, labels=False, include_lowest=True)
-        counts = b.value_counts(dropna=False)
-        return counts / counts.sum()
-    return _psi_from_shares(shares(ref), shares(cur))
-
-
-def psi_categorical(reference, current) -> float:
-    r = pd.Series(reference).astype(str).value_counts(normalize=True)
-    c = pd.Series(current).astype(str).value_counts(normalize=True)
-    return _psi_from_shares(r, c)
-
-
-def _psi_from_shares(r: pd.Series, c: pd.Series, eps: float = 1e-4) -> float:
-    idx = r.index.union(c.index)
-    r = r.reindex(idx, fill_value=0).clip(lower=eps)
-    c = c.reindex(idx, fill_value=0).clip(lower=eps)
-    return float(((c - r) * np.log(c / r)).sum())
 
 
 def status_psi(v: float) -> str:

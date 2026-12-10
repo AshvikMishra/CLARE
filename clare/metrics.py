@@ -136,19 +136,38 @@ def missing_by_year(df: pd.DataFrame, features, year: pd.Series) -> pd.DataFrame
     return m[m.max(axis=1) > 0].sort_values(m.columns[0], ascending=False)
 
 
-def psi_or_csi(expected, actual, n_bins=10) -> float:
-    """Population/Characteristic Stability Index of `actual` against `expected` deciles."""
-    expected = np.asarray(expected, dtype=float)
-    actual = np.asarray(actual, dtype=float)
-    expected = expected[np.isfinite(expected)]
-    actual = actual[np.isfinite(actual)]
-    if len(expected) < 20 or len(actual) < 20:
-        return np.nan
-    cuts = np.unique(np.quantile(expected, np.linspace(0, 1, n_bins + 1)))
-    if len(cuts) < 3:
-        return np.nan
-    e = pd.Series(pd.cut(expected, bins=cuts, include_lowest=True)).value_counts(normalize=True, sort=False)
-    a = pd.Series(pd.cut(actual, bins=cuts, include_lowest=True)).value_counts(normalize=True, sort=False)
-    e, a = e.align(a, fill_value=0.0)
-    e, a = e.clip(lower=EPS), a.clip(lower=EPS)
-    return float(((a - e) * np.log(a / e)).sum())
+def psi(reference, current, bins: int = 10) -> float:
+    """Population (score) or Characteristic (input) Stability Index of `current` against `reference`.
+
+    PSI = sum (cur - ref) * ln(cur / ref) over the reference's quantile bins. The outer edges are open
+    (-inf, inf), so values outside the reference range still count, and missing values get their own bin,
+    so a change in how often a field is missing shows up as drift [fix: the earlier Stage 1 version dropped
+    both]. Rule of thumb: < 0.10 stable, 0.10-0.25 some shift, > 0.25 major shift.
+    Used by Stage 1 (monthly 2015 vs training) and Stage 6 monitoring (vs 2014).
+    """
+    ref = pd.Series(reference, dtype=float)
+    cur = pd.Series(current, dtype=float)
+    edges = np.unique(np.nanquantile(ref, np.linspace(0, 1, bins + 1)))
+    if len(edges) < 3:
+        return psi_categorical(ref.round(6), cur.round(6))
+    edges[0], edges[-1] = -np.inf, np.inf
+
+    def shares(s):
+        b = pd.cut(s, edges, labels=False, include_lowest=True)
+        counts = b.value_counts(dropna=False)
+        return counts / counts.sum()
+    return _psi_from_shares(shares(ref), shares(cur))
+
+
+def psi_categorical(reference, current) -> float:
+    """PSI over category shares (missing values count as their own category)."""
+    r = pd.Series(reference).astype(str).value_counts(normalize=True)
+    c = pd.Series(current).astype(str).value_counts(normalize=True)
+    return _psi_from_shares(r, c)
+
+
+def _psi_from_shares(r: pd.Series, c: pd.Series, eps: float = 1e-4) -> float:
+    idx = r.index.union(c.index)
+    r = r.reindex(idx, fill_value=0).clip(lower=eps)
+    c = c.reindex(idx, fill_value=0).clip(lower=eps)
+    return float(((c - r) * np.log(c / r)).sum())
