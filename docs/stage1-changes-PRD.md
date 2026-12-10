@@ -84,6 +84,19 @@ Not directly comparable: "before" included 60-month loans in training and leaked
 - Result (2015, measured by retraining with state in Stage 5): AUC 0.6838 vs 0.6843; realised NPV $75.7M vs $76.0M (−$0.2M, 0.3%); lowest state approval ratio 0.94 vs 0.84.
 - Trade-off: state-level calibration is slightly worse without state (13 states flagged vs 11; mean absolute gap 1.8 vs 1.6 pts). Even approval rates were judged worth more than state-level accuracy.
 
+## Proposals from the demo UI review (2026-12-10, pending)
+
+Found by varying one field at a time in the demo (all else held fixed). They are model behaviours, not UI bugs, and nothing has been changed. Decide each one: Accept, Reject or Later.
+
+| ID | Behaviour seen | Proposal | Effort | Decision |
+|---|---|---|---|---|
+| S1-20 | Income is not monotone. Strong example: PD 4.4% at $109k income, 5.2% at $300k. Typical example: 6.8% at $109k, 8.9% at $300k | Add `total_effective_income: -1` to `MONOTONE_CONSTRAINTS` and retrain; report the AUC/ECE change | 0.5 d | Pending |
+| S1-21 | Enquiries only feed `multiple_recent_inquiries` (more than 1). 3 and 8 enquiries score the same, and on the typical example 3 enquiries score slightly *lower* than 0 | Pass `inq_last_6mths` (capped at 5) as a feature with a +1 constraint, or bucket 0 / 1 / 2–3 / 4+ | 0.5 d | Pending |
+| S1-22 | A longer credit history raises PD (Strong: 5.1% with a first line in Jan-1980, 4.2% in Jan-2010). Editing `earliest_cr_line` alone also leaves `mo_sin_old_rev_tl_op` / `mo_sin_old_il_acct` unchanged, so the what-if is internally inconsistent | Check the partial dependence of `months_of_credit_history`; consider a −1 constraint, or drop it in favour of the bureau ages it duplicates | 0.5 d | Pending |
+| S1-23 | Employment length is non-monotone (typical example: "< 1 year" 10.9% vs "10+ years" 11.8%) | Treat as ordinal (0–10 years) with a −1 constraint, or leave as is and document it | 0.5 d | Pending |
+
+Not proposed: expected NPV hardly moving with risk at the engine's price is by design (pricing targets the hurdle return). The demo now explains it beside the result.
+
 ## Done when
 
 - [x] The validation and test sets cover every term the model scores.

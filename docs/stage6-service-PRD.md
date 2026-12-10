@@ -58,6 +58,7 @@ The recommended option is first. Decisions by the user, 2026-12-08.
   - `POST /v1/decide`: one raw application plus `route`, and optional `rate`, `installment` and `counteroffer`. Validated with `clare.schema`; returns the decision, amount, rate, PD, EL, E[NPV], reasons, adverse action notice (if declined), model versions and request ID.
   - `POST /v1/decide/batch`: up to 5,000 rows; same output as a table.
   - `GET /v1/health`, `GET /v1/version` (the provenance hashes), `GET /v1/schema` (fields and ranges).
+  - `POST /v1/sensitivity`: one field varied, the rest held fixed; optional `rate` prices every point at that rate, so the what-if matches `/v1/decide`. `GET /v1/policy`: hard rules, price limits, hurdle and PD ceilings (used by the demo's hints and charts). *(Added 2026-12-10 with the demo UI rework.)*
 - **Errors:** invalid input returns 422 with every problem listed (`ApplicationError.problems`), never a 500. Engine failures return 500 with the request ID and are logged.
 - **Same code path:** the service calls `DecisionEngine.decide` / `decide_batch` and nothing else. Results must match the library exactly (tested).
 - **Logging:** structured JSON logs (request ID, route, decision, latency, versions) plus the decision log (S6-04). The data has no names or contact details; the demo stores nothing a visitor types beyond the application fields.

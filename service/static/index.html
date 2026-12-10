@@ -4,130 +4,172 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CLARE: Credit Lending Approval and Risk Engine</title>
+<meta name="description" content="Try the CLARE credit decision engine: probability of default, risk-based price, expected NPV and reasons, plus a three-year production replay.">
+<script>
+  // Apply a saved theme before first paint (no flash). Storage can be blocked: fall back to the OS setting.
+  try { const t = localStorage.getItem("clare-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="/static/style.css">
 <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
 </head>
 <body>
-<header class="top">
-  <div>
-    <h1>CLARE</h1>
-    <p class="sub">Credit Lending Approval and Risk Engine · a portfolio project on public Lending Club data, not a real lender</p>
+<a class="skip" href="#main">Skip to content</a>
+<header class="masthead">
+  <div class="masthead-inner">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor" opacity=".14"/><path d="M8 21.5 13 15l4 3.5L24 10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="24" cy="10" r="2.2" fill="currentColor"/></svg>
+      <div>
+        <div class="brand-name">CLARE</div>
+        <div class="brand-sub">Credit Lending Approval &amp; Risk Engine</div>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button role="tab" class="tab" id="tab-decide" data-tab="decide" aria-controls="decide" aria-selected="true">Try a decision</button>
+      <button role="tab" class="tab" id="tab-replay" data-tab="replay" aria-controls="replay" aria-selected="false" tabindex="-1">Production replay</button>
+      <button role="tab" class="tab" id="tab-about" data-tab="about" aria-controls="about" aria-selected="false" tabindex="-1">How it works</button>
+    </nav>
+    <button id="theme" class="icon-btn" type="button" aria-label="Switch theme">
+      <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
   </div>
-  <nav role="tablist">
-    <button role="tab" class="tab active" data-tab="decide" aria-selected="true">Try a decision</button>
-    <button role="tab" class="tab" data-tab="replay" aria-selected="false">Production replay 2016–18</button>
-    <button role="tab" class="tab" data-tab="about" aria-selected="false">How it works</button>
-  </nav>
+  <p class="disclaimer">A portfolio project on public Lending Club data. Not a real lender: every decision here is illustrative.</p>
 </header>
 
-<main>
+<main id="main">
 <!-- ============================== DECIDE ============================== -->
-<section id="decide" class="panel active">
-  <div class="grid2">
-    <form id="form" class="card" autocomplete="off">
-      <h2>Application</h2>
-      <label class="row">Start from
+<section id="decide" class="panel active" role="tabpanel" aria-labelledby="tab-decide">
+  <div class="decide-grid">
+    <form id="form" class="card form" autocomplete="off" novalidate>
+      <div class="card-head">
+        <h2>Application</h2>
+        <span id="live" class="live" aria-live="polite"><span class="dot" aria-hidden="true"></span><span class="live-text">Live</span></span>
+      </div>
+      <div class="preset-row">
+        <label for="example">Start from</label>
         <select id="example"></select>
-      </label>
-      <div id="full-fields">
-        <div class="fields">
-          <label>FICO (low end of range)<input name="fico_range_low" type="number" min="300" max="850" step="1"></label>
-          <label>Annual income ($)<input name="annual_inc" type="number" min="0" step="1000"></label>
-          <label>Debt-to-income (%)<input name="dti" type="number" min="0" max="999" step="0.1"></label>
-          <label>Loan amount ($)<input name="loan_amnt" type="number" min="500" max="40000" step="500"></label>
-          <label>Revolving utilisation (%)<input name="revol_util" type="number" min="0" max="200" step="0.1"></label>
-          <label>Credit enquiries, last 6 months<input name="inq_last_6mths" type="number" min="0" max="30" step="1"></label>
-          <label>Earliest credit line<input name="earliest_cr_line" type="text" placeholder="Aug-2003"></label>
-          <label>Purpose<select name="purpose"></select></label>
-          <label>Home ownership<select name="home_ownership"></select></label>
-          <label>Employment length<select name="emp_length"></select></label>
-        </div>
-        <details>
-          <summary>All raw application fields (JSON)</summary>
-          <textarea id="json" rows="14" spellcheck="false"></textarea>
-        </details>
+        <button type="button" id="reset" class="btn ghost" title="Restore this example's original values">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Reset
+        </button>
       </div>
+
+      <div id="full-fields"></div>
+      <details id="json-box" class="json">
+        <summary>All raw application fields (JSON)</summary>
+        <p class="hint">Edits here and in the form stay in sync. The 10 fields above are the ones most people change.</p>
+        <textarea id="json" rows="14" spellcheck="false" aria-label="Raw application JSON" aria-describedby="json-error"></textarea>
+        <p id="json-error" class="field-error" hidden></p>
+      </details>
+
       <div id="shared-fields" hidden>
-        <p class="note">Rejected-applicant route: only the 4 fields Lending Club recorded for rejected applications. Uses the Stage 2 reject-inference PD.</p>
-        <div class="fields">
-          <label>FICO<input name="s_fico" type="number" min="300" max="850"></label>
-          <label>Debt-to-income (%)<input name="s_dti" type="number" min="0" step="0.1"></label>
-          <label>Loan amount ($)<input name="s_loan_amnt" type="number" min="500" step="500"></label>
-          <label>Purpose<select name="s_purpose_group"></select></label>
-        </div>
+        <p class="callout">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+          <span>Rejected-applicant route: Lending Club kept only these 4 fields for applications it rejected. PD comes from the Stage 2 reject-inference model and the price is always the engine's.</span>
+        </p>
       </div>
-      <fieldset class="pricing">
-        <legend>Price</legend>
-        <label class="inline"><input type="radio" name="price" value="engine" checked> Engine's risk-based rate</label>
-        <label class="inline"><input type="radio" name="price" value="given"> At a given rate
-          <input id="given-rate" type="number" min="1" max="40" step="0.01" value="12.39" aria-label="Given rate (%)"> %</label>
-        <label class="inline"><input type="checkbox" id="counteroffer" checked> Offer a smaller loan if declined</label>
+
+      <fieldset class="group pricing" id="pricing">
+        <legend>Pricing</legend>
+        <div class="segmented" role="radiogroup" aria-label="How to price the loan">
+          <label><input type="radio" name="price" value="engine" checked><span>Engine's risk-based rate</span></label>
+          <label><input type="radio" name="price" value="given"><span>A given rate</span></label>
+        </div>
+        <div class="field rate-field" id="given-wrap" hidden>
+          <label for="given-rate">Offered rate (% a year)</label>
+          <input id="given-rate" type="text" inputmode="decimal" value="12.39" aria-describedby="given-rate-hint given-rate-error">
+          <p class="hint" id="given-rate-hint">The PD then accounts for the price (Stage 3).</p>
+          <p class="field-error" id="given-rate-error" hidden></p>
+        </div>
+        <label class="switch"><input type="checkbox" id="counteroffer" checked><span class="track" aria-hidden="true"></span>Offer a smaller loan if declined</label>
       </fieldset>
-      <button type="submit" class="primary">Decide</button>
-      <p id="form-error" class="error" role="alert" hidden></p>
+
+      <div class="actions">
+        <button type="submit" class="btn primary" id="decide-btn">
+          <span class="spinner" aria-hidden="true"></span><span>Decide</span>
+        </button>
+        <span class="hint">Results update as you type.</span>
+      </div>
     </form>
 
-    <div>
-      <div id="result" class="card" aria-live="polite">
-        <p class="placeholder">Pick an example or edit the fields, then press <b>Decide</b>.</p>
-      </div>
-      <div class="card">
-        <h2>What if the credit score were different?</h2>
-        <p class="note">Same application, FICO varied (everything else held fixed). PD can only fall as FICO rises: the model is monotone by construction.</p>
-        <div class="grid2 tight">
-          <div id="whatif-pd" class="chart small" role="img" aria-label="PD by FICO score"></div>
-          <div id="whatif-rate" class="chart small" role="img" aria-label="Offered rate by FICO score"></div>
+    <div class="stack">
+      <section id="result" class="card result" aria-live="polite" aria-busy="true">
+        <div class="skeleton"><div></div><div></div><div></div></div>
+      </section>
+
+      <section class="card" id="whatif-card" aria-labelledby="whatif-title">
+        <div class="card-head wrap">
+          <h2 id="whatif-title">What if one thing were different?</h2>
         </div>
-      </div>
+        <div class="chips" id="whatif-fields" role="radiogroup" aria-label="Field to vary"></div>
+        <p class="hint" id="whatif-note">Same application, one field varied, everything else held fixed.</p>
+        <div id="whatif-body">
+          <div class="chart-pair">
+            <div id="whatif-pd" class="chart small" role="img" aria-label="Probability of default as the field varies"></div>
+            <div id="whatif-2" class="chart small" role="img" aria-label="Rate or expected NPV as the field varies"></div>
+          </div>
+          <p class="legend-line"><span class="mk ok" aria-hidden="true"></span>approved <span class="mk no" aria-hidden="true">✕</span>declined <span class="mk rule" aria-hidden="true"></span>fails a policy rule <span class="mk cur" aria-hidden="true"></span>this application</p>
+        </div>
+        <p id="whatif-empty" class="empty" hidden></p>
+      </section>
     </div>
   </div>
 </section>
 
 <!-- ============================== REPLAY ============================== -->
-<section id="replay" class="panel">
-  <div class="card intro">
+<section id="replay" class="panel" role="tabpanel" aria-labelledby="tab-replay">
+  <div class="intro">
+    <p class="eyebrow">Production replay · 2016–2018</p>
     <h2>Three years of simulated production</h2>
     <p>Every 36-month loan Lending Club issued in 2016–18 (about 990,000) was run through this service month by month, using only what was known at the time.
-      The engine priced each one; the borrower took the engine's offer only if it was cheaper than Lending Club's. Funding costs followed the 3-year Treasury through the Fed's hiking cycle.
+      The engine priced each one, and the borrower took the engine's offer only if it was cheaper than Lending Club's. Funding costs followed the 3-year Treasury through the Fed's hiking cycle.
       Monitoring ran each month, and red flags triggered logged actions.</p>
   </div>
-  <div id="tiles" class="tiles"></div>
+  <div id="tiles" class="tiles"><div class="skeleton tile-skel"></div></div>
   <div class="grid2">
     <div class="card"><h3>Rates: funding cost, engine and Lending Club</h3><div id="c-rates" class="chart" role="img" aria-label="Rates over time"></div></div>
     <div class="card"><h3>Share of applications approved and won</h3><div id="c-win" class="chart" role="img" aria-label="Approval and win rates"></div></div>
     <div class="card"><h3>Model check: actual ÷ expected charge-offs at equal age</h3><div id="c-ae" class="chart" role="img" aria-label="Actual over expected"></div>
-      <p class="note">Market = all Lending Club loans 12–18 months on book (tracks the model). Own book = loans the engine won (tracks the portfolio). Band = 95% interval of the market line. Amber outside 0.9–1.1, red outside 0.8–1.25.</p></div>
+      <p class="hint">Market = all Lending Club loans 12–18 months on book (tracks the model). Own book = loans the engine won (tracks the portfolio). Band = 95% interval of the market line. Amber outside 0.9–1.1, red outside 0.8–1.25.</p></div>
     <div class="card"><h3>Population stability (PSI) against 2014</h3><div id="c-psi" class="chart" role="img" aria-label="PSI over time"></div>
-      <p class="note">Below 0.10 stable, 0.10–0.25 some shift, above 0.25 major shift.</p></div>
+      <p class="hint">Below 0.10 stable, 0.10–0.25 some shift, above 0.25 major shift.</p></div>
   </div>
   <div class="card"><h3>Winner's curse: do the loans the engine wins default more than it expected?</h3>
     <div id="c-curse" class="chart" role="img" aria-label="Actual over expected by grade, won and lost"></div>
-    <p class="note" id="curse-note"></p></div>
-  <div class="card"><h3>Monthly monitoring status</h3><div id="status" class="scroll"></div></div>
+    <p class="hint" id="curse-note"></p></div>
+  <div class="card">
+    <div class="card-head wrap"><h3>Monthly monitoring status</h3>
+      <p class="legend-line"><span class="st green">green</span><span class="st amber">amber</span><span class="st red">red</span></p></div>
+    <div id="status-summary" class="chips static"></div>
+    <div id="status" class="scroll tall"></div>
+  </div>
   <div class="grid2">
-    <div class="card"><h3>Change log</h3><ol id="changes" class="changes"></ol></div>
+    <div class="card"><h3>Change log</h3><div id="change-filter" class="chips" role="radiogroup" aria-label="Filter actions"></div><ol id="changes" class="changes scroll tall"></ol></div>
     <div class="card"><h3>Books at the snapshot (Mar 2019)</h3><div id="scorecard" class="scroll"></div>
-      <p class="note">NPV = realised along each loan's actual path to the snapshot plus the expected value of balances still open. 2017–18 vintages are early reads.</p></div>
+      <p class="hint">NPV = realised along each loan's actual path to the snapshot plus the expected value of balances still open. 2017–18 vintages are early reads.</p></div>
   </div>
 </section>
 
 <!-- ============================== ABOUT ============================== -->
-<section id="about" class="panel">
-  <div class="card prose">
+<section id="about" class="panel" role="tabpanel" aria-labelledby="tab-about">
+  <div class="intro">
+    <p class="eyebrow">How it works</p>
     <h2>How a decision is made</h2>
-    <ol>
-      <li><b>Validate</b> the raw application (every problem listed, never a silent guess).</li>
-      <li><b>Hard rules:</b> FICO ≥ 660, DTI below 40%, $1k–$35k.</li>
-      <li><b>PD:</b> a calibrated, monotone XGBoost model trained on 2007–13 loans (Stage 1); with a known price, a price-aware adjustment (Stage 3); for rejected applicants, a reject-inference uplift (Stage 2).</li>
-      <li><b>Price:</b> the lowest rate whose expected return after funding, servicing and expected losses reaches the hurdle, capped at 25.89%.</li>
-      <li><b>Approve</b> if expected NPV is positive and PD is within the portfolio's ceiling.</li>
-      <li><b>Explain:</b> up to 3 reasons from the features that raised PD most (SHAP), worded for the side the applicant is on; a declined applicant gets an adverse action notice.</li>
-    </ol>
-    <p>API: <a href="/docs">/docs</a> (OpenAPI). Code, results and limitations: <a href="https://github.com/AshvikMishra/CLARE">github.com/AshvikMishra/CLARE</a>.</p>
-    <p id="versions" class="note"></p>
+    <p>Every request takes the same path, in the same code the production replay ran.</p>
+  </div>
+  <ol class="steps" id="steps"></ol>
+  <div class="card prose">
+    <h3>Why expected NPV hardly moves when you change the inputs</h3>
+    <p id="npv-explainer">With the engine's own price, each approved loan gets the lowest rate that earns the hurdle return. A riskier applicant gets a higher PD and a higher rate rather than a lower NPV, so NPV stays roughly level and grows with the loan amount. To see NPV respond to risk, choose <b>A given rate</b>: the price is then fixed and the profit has to absorb the risk.</p>
+    <h3>API</h3>
+    <p>Interactive documentation is at <a href="/docs">/docs</a> (OpenAPI). Code, results and limitations: <a href="https://github.com/AshvikMishra/CLARE">github.com/AshvikMishra/CLARE</a>.</p>
+    <div id="versions" class="chips static"></div>
   </div>
 </section>
 </main>
+<footer class="foot">CLARE · Lending Club public data · not financial advice</footer>
 <script src="/static/app.js"></script>
 </body>
 </html>

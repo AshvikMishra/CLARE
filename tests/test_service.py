@@ -106,6 +106,40 @@ def test_sensitivity_pd_falls_with_fico(client, raw_apps):
     assert all(b <= a + 1e-12 for a, b in zip(pds, pds[1:]))
 
 
+def test_sensitivity_at_a_given_rate_matches_decide(client, raw_apps):
+    """With a rate, each what-if point is priced at that rate, exactly as /v1/decide prices it."""
+    a = _records(raw_apps.head(1))[0]
+    fico = float(a["fico_range_low"])
+    r = client.post("/v1/sensitivity", json={"application": a, "field": "fico_range_low", "values": [fico],
+                                              "rate": 9.5, "application_date": DATE}).json()
+    one = client.post("/v1/decide", json={"application": a, "rate": 9.5, "application_date": DATE}).json()
+    p = r["points"][0]
+    assert p["decision"] == one["decision"] and p["rate"] == pytest.approx(9.5)
+    assert p["pd"] == pytest.approx(one["pd"], rel=1e-9)
+    assert r["pd_ceiling"] == client.get("/v1/policy").json()["pd_max_given_rate"]
+
+
+def test_sensitivity_rate_out_of_range_is_422(client, raw_apps):
+    a = _records(raw_apps.head(1))[0]
+    r = client.post("/v1/sensitivity", json={"application": a, "field": "dti", "values": [10], "rate": 0.12,
+                                              "application_date": DATE})
+    assert r.status_code == 422 and "rate must be an annual percentage" in str(r.json()["detail"])
+
+
+def test_sensitivity_fico_850_is_valid(client, raw_apps):
+    """The top of the FICO scale is a valid score (its range is capped at 850, not 854)."""
+    a = _records(raw_apps.head(1))[0]
+    r = client.post("/v1/sensitivity", json={"application": a, "field": "fico_range_low", "values": [846, 850],
+                                              "application_date": DATE}).json()
+    assert all(p["decision"] != "invalid" for p in r["points"]), r["points"]
+
+
+def test_policy_endpoint(client):
+    p = client.get("/v1/policy").json()
+    assert p["min_fico"] == 660 and p["max_dti"] == 40 and 0 < p["pd_max_risk_based"] < 1
+    assert "fico_range_low" in p["sensitivity_fields"]
+
+
 def test_shared_route(client):
     a = {"fico": 720, "dti": 15.0, "loan_amnt": 10000, "purpose_group": "debt_consolidation"}
     r = client.post("/v1/decide", json={"application": a, "route": "shared"})

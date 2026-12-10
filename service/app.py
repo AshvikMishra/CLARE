@@ -46,6 +46,7 @@ MAX_BODY = 64_000 if PUBLIC else 20_000_000
 RATE_LIMIT = (60, 60.0)                                     # requests per window (s), per IP, public only
 STATIC = Path(__file__).resolve().parent / "static"
 LOG_DIR = Path(os.environ.get("CLARE_LOG_DIR", ROOT / "logs" / "decisions"))
+FICO_MAX = 850.0
 SENSITIVITY_FIELDS = {"fico_range_low", "annual_inc", "dti", "loan_amnt", "revol_util", "inq_last_6mths"}
 
 state: dict = {}
@@ -147,6 +148,8 @@ class SensitivityRequest(BaseModel):
     application: dict[str, Any]
     field: str
     values: list[float] = Field(..., max_length=60)
+    rate: float | None = Field(None, description="Offered annual rate in %, held fixed at every point (price-aware "
+                                                 "PD). Omit for the engine's risk-based price")
     application_date: date | None = None
 
 
@@ -245,7 +248,10 @@ def decide_batch(req: BatchRequest, request: Request):
 
 @app.post("/v1/sensitivity")
 def sensitivity(req: SensitivityRequest, request: Request):
-    """What-if: the decision as one field varies, everything else held fixed (one batch call)."""
+    """What-if: the decision as one field varies, everything else held fixed (one batch call).
+
+    With `rate`, every point is priced at that rate (as /v1/decide does), so the curve matches the decision.
+    """
     if req.field not in SENSITIVITY_FIELDS:
         raise ApplicationError(f"field must be one of {sorted(SENSITIVITY_FIELDS)}")
     rows = []
@@ -253,14 +259,29 @@ def sensitivity(req: SensitivityRequest, request: Request):
         a = dict(req.application)
         a[req.field] = v
         if req.field == "fico_range_low":
-            a["fico_range_high"] = v + 4
+            a["fico_range_high"] = min(v + 4, FICO_MAX)       # 850 is a valid score: its range can't go past 850
         rows.append(a)
-    res = decide_raw(state["engine"], state["schema"], rows, "full", req.application_date)
+    rates = None if req.rate is None else [req.rate] * len(rows)
+    res = decide_raw(state["engine"], state["schema"], rows, "full", req.application_date, rates)
     out = []
     for v, (_, r) in zip(req.values, res.iterrows()):
-        out.append({"value": v, "decision": r["decision"], "pd": _plain(r.get("pd")), "rate": _plain(r.get("rate")),
-                    "e_npv": _plain(r.get("e_npv")), "errors": r["errors"]})
-    return {"request_id": request.state.rid, "field": req.field, "points": out}
+        out.append({"value": v, "decision": r["decision"], "decline_type": _plain(r.get("decline_type")) or None,
+                    "pd": _plain(r.get("pd")), "rate": _plain(r.get("rate")), "e_npv": _plain(r.get("e_npv")),
+                    "errors": r["errors"]})
+    cfg = state["engine"].config
+    return {"request_id": request.state.rid, "field": req.field, "rate": req.rate,
+            "pd_ceiling": cfg.pd_max if req.rate is not None else cfg.pd_max_risk_based, "points": out}
+
+
+@app.get("/v1/policy")
+def policy():
+    """The engine's policy settings: hard rules, price limits, hurdle return and PD ceilings."""
+    c = state["engine"].config
+    return {"term_months": 36, "min_fico": c.min_fico, "max_dti": c.max_dti, "max_dti_shared": c.max_dti_shared,
+            "min_amount": c.min_amount, "max_amount": c.max_amount, "rate_floor": c.rate_floor,
+            "rate_cap": c.rate_cap, "min_rate": c.min_rate, "max_rate": c.max_rate, "hurdle": c.hurdle,
+            "pd_max_given_rate": c.pd_max, "pd_max_risk_based": c.pd_max_risk_based,
+            "reject_pd_max": c.reject_pd_max, "sensitivity_fields": sorted(SENSITIVITY_FIELDS)}
 
 
 @app.get("/v1/log/summary")
