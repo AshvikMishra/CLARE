@@ -42,7 +42,7 @@ TEST_YEAR = 2015
 CAL_SELECT_START_MONTH = 7
 
 # Calibration policy [S1-16]: sigmoid is preferred (2 parameters, smooth, never 0 or 1,
-# so Stage 5's loan-size search sees no flat steps or jumps). Another method replaces it
+# so Stage 4's loan-size search sees no flat steps or jumps). Another method replaces it
 # only if it beats sigmoid's decile ECE on 2014 H2 by more than this margin.
 CALIBRATION_PREFERRED = "sigmoid"
 CALIBRATION_MATERIALITY = 0.005
